@@ -656,9 +656,9 @@ def quick_summary_rich(record: dict, extra_rows: list | None = None) -> str:
     if f["agra"]:
         rows.append(("📋 אגרת רישוי (משוער)", f["agra"]))
     if f["tag_nache"]:
-        rows.append(("♿ תו נכה", "✅"))
+        rows.append(("♿ תו נכה", "✅ כן"))
     if f["personal_import"]:
-        rows.append(("📦 יבוא אישי", "✅"))
+        rows.append(("📦 יבוא אישי", "✅ כן"))
     body = "".join(f"<tr><td align='right'>{_escape(v)}</td><td align='right'>{_escape(k)}</td></tr>" for k, v in rows)   # RTL: label on the right
     out = (
         f"<h3>🚗 {_escape(f['make_model'])} {_escape(f['rest_of_title'])}</h3>"
