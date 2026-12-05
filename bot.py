@@ -2497,7 +2497,7 @@ async def _market_card_state(user_id: int, record: dict):
 async def _insurance_card_state(plate: str):
     """(rows, show "more insurers" button) for the registered-insurer row."""
     try:
-        res = await asyncio.wait_for(_ins.check_plate(plate), timeout=8)
+        res = await asyncio.wait_for(_ins.check_plate(plate), timeout=20)
     except Exception as exc:
         logger.info("Insurance row skipped for %s: %s", plate, exc)
         return [(M.INS_ROW_LABEL, "לא זמין כרגע")], False
