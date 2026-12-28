@@ -52,9 +52,10 @@ function AppInner() {
     const plate = params.get('plate')
     const page = params.get('page')
     if (plate) {
+      // Wait for the user record before opening the report: a brand-new user who has not
+      // approved the terms must hit the consent gate, not a rejected search.
       setReportPlate(plate)
-      setScreen('report')
-      fetchUser().catch(() => null).then(usr => setUser(usr))
+      fetchUser().catch(() => null).then(usr => { setUser(usr); setScreen('report') })
       return
     }
     if (page === 'privacy') { setScreen('privacy'); return }
@@ -420,7 +421,11 @@ function AppInner() {
         <HomePage
           user={user}
           onNavigate={navigate}
-          onSearchPlate={(plate) => {
+          onSearchPlate={async (plate) => {
+            if (!user) {   // consent state unknown yet: load it first so the gate can apply
+              const usr = await fetchUser().catch(() => null)
+              if (usr) setUser(usr)
+            }
             setReportPlate(plate)
             navigate('report')
           }}

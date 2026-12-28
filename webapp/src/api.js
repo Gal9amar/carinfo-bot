@@ -119,7 +119,11 @@ export async function fetchVehicle(plate) {
     // fetch() itself threw — offline / DNS / connection refused, not an HTTP response
     throw new Error('NETWORK_ERROR')
   }
-  if (r.status === 403) throw new Error('QUOTA_EXCEEDED')
+  if (r.status === 403) {
+    const detail = await r.json().then(d => d?.detail).catch(() => '')
+    throw new Error(detail === 'consent_required' || detail === 'start_required'
+      ? 'CONSENT_REQUIRED' : 'QUOTA_EXCEEDED')
+  }
   if (r.status === 404) throw new Error('NOT_FOUND')
   if (r.status === 503) throw new Error('MAINTENANCE')
   if (!r.ok) throw new Error('SERVER_ERROR')
