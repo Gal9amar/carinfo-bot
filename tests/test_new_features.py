@@ -251,3 +251,19 @@ class TursoHttpTransportTests(unittest.TestCase):
         with mock.patch.object(db, "_get_http_client", return_value=BoomClient()):
             with self.assertRaises(db._TransportError):
                 asyncio.run(db._pipeline([("SELECT 1", ())]))
+
+
+class UnreachableClassifyTests(unittest.TestCase):
+    def test_permanent_reasons(self):
+        from src.unreachable import classify_error
+        self.assertEqual(classify_error(Exception("Forbidden: bot was blocked by the user")), "blocked_bot")
+        self.assertEqual(classify_error(Exception("Bad Request: chat not found")), "chat_not_found")
+        self.assertEqual(classify_error(Exception("Forbidden: user is deactivated")), "deactivated")
+        self.assertEqual(
+            classify_error(Exception("Forbidden: bot can't initiate conversation with a user")),
+            "never_started")
+
+    def test_transient_not_recorded(self):
+        from src.unreachable import classify_error
+        self.assertIsNone(classify_error(Exception("Flood control exceeded. Retry in 12 seconds")))
+        self.assertIsNone(classify_error(Exception("Timed out")))
