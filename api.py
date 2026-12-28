@@ -30,7 +30,7 @@ WEBAPP_URL   = os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_U
 # Changes every deploy (Render sets RENDER_GIT_COMMIT automatically) so the
 # webapp can detect a new release and force-reload instead of running stale
 # cached JS. Falls back to process start time for non-Render environments.
-APP_VERSION = "1794000013"
+APP_VERSION = "1794000014"
 
 api = FastAPI()
 
@@ -2899,6 +2899,57 @@ async def admin_gift_all(body: GiftAllBody, _: dict = Depends(_require_admin)):
         pass
     return {"ok": True, "gift_type": body.gift_type, "searches": body.searches,
             "notified": notified, "notify_only": body.notify_only}
+
+
+@api.get("/api/admin/unreachable")
+async def admin_unreachable(_: dict = Depends(_require_admin)):
+    from src.unreachable import list_unreachable
+    return {"users": await list_unreachable()}
+
+
+@api.post("/api/admin/unreachable/probe")
+async def admin_unreachable_probe(_: dict = Depends(_require_admin)):
+    """Quiet reachability check of every user; runs in the background, the
+    list endpoint shows the results as they land."""
+    import asyncio as _asyncio
+    from src.notifier import probe_unreachable
+
+    async def _run():
+        try:
+            await probe_unreachable()
+        except Exception:
+            pass
+
+    _asyncio.create_task(_run())
+    return {"ok": True, "started": True}
+
+
+class DeleteUnreachableBody(BaseModel):
+    user_ids: list[int] = []
+    confirm: str = ""
+
+
+@api.post("/api/admin/unreachable/delete")
+async def admin_unreachable_delete(body: DeleteUnreachableBody, admin: dict = Depends(_require_admin)):
+    """Delete confirmed-unreachable users and all their data (payment ledger
+    stays anonymised, as in delete_user_data). Only ids currently recorded as
+    unreachable are deleted; requires {"confirm": "DELETE"}."""
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=400, detail="Confirmation required")
+    from src.db import execute
+    from src.users import delete_user_data
+    admin_id = int(admin["id"])
+    recorded = {int(r[0]) for r in (await execute(
+        "SELECT user_id FROM unreachable_users")).rows}
+    targets = [int(u) for u in body.user_ids if int(u) in recorded and int(u) != admin_id]
+    for uid in targets:
+        await delete_user_data(uid)
+    try:
+        from src.activity import log as _log
+        await _log("admin", f"נמחקו {len(targets)} משתמשים לא נגישים (חסמו/מחקו)", admin_id, "")
+    except Exception:
+        pass
+    return {"ok": True, "deleted": len(targets)}
 
 
 @api.get("/api/admin/activity")

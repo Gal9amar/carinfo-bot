@@ -3123,8 +3123,12 @@ def main() -> None:
                     await app.bot.send_message(uid, text, parse_mode=HTML, reply_markup=_optout_kb)
                     await log_sent_message(uid, _log_text(text), kind="broadcast")
                     sent += 1
-                except Exception:
+                except Exception as e:
                     failed += 1
+                    from src.unreachable import classify_error, record_unreachable
+                    _reason = classify_error(e)
+                    if _reason:
+                        await record_unreachable(uid, _reason)
         mirror.note(f"📢 שידור נשלח ל-{sent} משתמשים" + (f" ({failed} נכשלו)" if failed else "") + f"\n{message[:300]}")
         return {"ok": True, "sent": sent, "failed": failed}
 
@@ -3190,8 +3194,12 @@ def main() -> None:
                         await app.bot.send_message(uid, text, parse_mode=HTML, reply_markup=_optout_kb)
                     await log_sent_message(uid, _log_text(text), kind="broadcast")
                     sent += 1
-                except Exception:
+                except Exception as e:
                     failed += 1
+                    from src.unreachable import classify_error, record_unreachable
+                    _reason = classify_error(e)
+                    if _reason:
+                        await record_unreachable(uid, _reason)
         mirror.note(f"📢 שידור עם תמונה נשלח ל-{sent} משתמשים" + (f" ({failed} נכשלו)" if failed else "") + f"\n{message[:300]}")
         return {"ok": True, "sent": sent, "failed": failed}
 
@@ -3232,13 +3240,48 @@ def main() -> None:
                         await app.bot.send_message(uid, text, parse_mode=HTML, reply_markup=_optout_kb)
                     await log_sent_message(uid, _log_text(text), kind="broadcast")
                     sent += 1
-                except Exception:
+                except Exception as e:
                     failed += 1
+                    from src.unreachable import classify_error, record_unreachable
+                    _reason = classify_error(e)
+                    if _reason:
+                        await record_unreachable(uid, _reason)
         mirror.note(f"📢 שידור אישי נשלח ל-{sent} משתמשים" + (f" ({failed} נכשלו)" if failed else ""))
         return {"ok": True, "sent": sent, "failed": failed}
 
     from src.notifier import register_personalized_broadcast_notifier
     register_personalized_broadcast_notifier(_do_broadcast_personalized)
+
+    async def _probe_unreachable() -> dict:
+        """sendChatAction to every user: delivers nothing, but Telegram still
+        answers Forbidden/chat-not-found for blocked or deleted accounts."""
+        from src.users import get_all_users
+        from src.unreachable import classify_error, record_unreachable, clear_unreachable
+        users = await get_all_users()
+        checked = unreachable = 0
+        sem = asyncio.Semaphore(5)
+
+        async def _one(uid):
+            nonlocal checked, unreachable
+            async with sem:
+                try:
+                    await app.bot.send_chat_action(uid, "typing")
+                    await clear_unreachable(uid)
+                except Exception as e:
+                    reason = classify_error(e)
+                    if reason:
+                        unreachable += 1
+                        await record_unreachable(uid, reason)
+                checked += 1
+
+        with mirror.quiet():
+            await asyncio.gather(*[_one(u["user_id"]) for u in users
+                                   if u.get("user_id") and u["user_id"] != ADMIN_ID])
+        mirror.note(f"🔍 בדיקת נגישות: {checked} נבדקו, {unreachable} לא נגישים")
+        return {"ok": True, "checked": checked, "unreachable": unreachable}
+
+    from src.notifier import register_probe_unreachable_notifier
+    register_probe_unreachable_notifier(_probe_unreachable)
 
     STATUS_HE = {
         'created':   '🆕 הזמנה חדשה',
