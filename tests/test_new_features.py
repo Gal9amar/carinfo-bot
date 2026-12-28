@@ -182,3 +182,72 @@ class MirrorRefusalReasonTests(unittest.TestCase):
         self.assertEqual(
             describe_api_call("GET", "/api/vehicle/76909002", 200, "consent_required"),
             "🔍 חיפש לוחית 76909002")
+
+
+class TursoHttpTransportTests(unittest.TestCase):
+    def test_encode_decode_roundtrip(self):
+        from src.db import _encode_value, _decode_value
+        for v in [None, 0, 42, -7, 3.5, "שלום", b"\x00\x01"]:
+            self.assertEqual(_decode_value(_encode_value(v)), v)
+        self.assertEqual(_encode_value(True), {"type": "integer", "value": "1"})
+
+    def test_http_base(self):
+        import os
+        from unittest import mock
+        import src.db as db
+        with mock.patch.object(db, "_URL", "libsql://x.turso.io"), \
+             mock.patch.object(db, "_TOKEN", "t"), \
+             mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("DB_TRANSPORT", None)
+            self.assertEqual(db._http_base(), "https://x.turso.io")
+            os.environ["DB_TRANSPORT"] = "libsql"
+            self.assertEqual(db._http_base(), "")
+            os.environ.pop("DB_TRANSPORT", None)
+        with mock.patch.object(db, "_URL", "file:local.db"), \
+             mock.patch.object(db, "_TOKEN", ""):
+            self.assertEqual(db._http_base(), "")
+
+    def test_pipeline_parsing_and_sql_error(self):
+        import asyncio
+        from unittest import mock
+        import src.db as db
+
+        class FakeResp:
+            status_code = 200
+            def __init__(self, payload): self._p = payload
+            def json(self): return self._p
+
+        class FakeClient:
+            def __init__(self, payload): self._p = payload; self.sent = None
+            async def post(self, path, json):
+                self.sent = (path, json)
+                return FakeResp(self._p)
+
+        ok_payload = {"results": [
+            {"type": "ok", "response": {"type": "execute", "result": {
+                "cols": [{"name": "id"}, {"name": "name"}],
+                "rows": [[{"type": "integer", "value": "7"}, {"type": "text", "value": "גל"}],
+                         [{"type": "null"}, {"type": "float", "value": 1.5}]],
+            }}},
+            {"type": "ok", "response": {"type": "close"}},
+        ]}
+        fake = FakeClient(ok_payload)
+        with mock.patch.object(db, "_get_http_client", return_value=fake):
+            out = asyncio.run(db._pipeline([("SELECT id, name FROM t WHERE x=?", (7,))]))
+        self.assertEqual(out[0].rows, [(7, "גל"), (None, 1.5)])
+        self.assertEqual([c.name for c in out[0].columns], ["id", "name"])
+        self.assertEqual(fake.sent[0], "/v2/pipeline")
+        self.assertEqual(fake.sent[1]["requests"][0]["stmt"]["args"],
+                         [{"type": "integer", "value": "7"}])
+        self.assertEqual(fake.sent[1]["requests"][-1], {"type": "close"})
+
+        err_payload = {"results": [{"type": "error", "error": {"message": "no such table: x"}}]}
+        with mock.patch.object(db, "_get_http_client", return_value=FakeClient(err_payload)):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(db._pipeline([("SELECT * FROM x", ())]))
+
+        class BoomClient:
+            async def post(self, path, json): raise ConnectionError("down")
+        with mock.patch.object(db, "_get_http_client", return_value=BoomClient()):
+            with self.assertRaises(db._TransportError):
+                asyncio.run(db._pipeline([("SELECT 1", ())]))
