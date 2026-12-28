@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { fetchUserWatches, deleteUserWatch, toggleUserWatch, createUserWatch, fetchWatchMakes, fetchWatchModels } from '../api.js'
+import { fetchUserWatches, deleteUserWatch, toggleUserWatch, createUserWatch, fetchWatchMakes, fetchWatchModels, fetchPlateWatches, deletePlateWatch } from '../api.js'
 import BackButton from '../components/BackButton.jsx'
 import PageBanners from '../components/PageBanners.jsx'
 import { SkeletonWatchCard } from '../components/SkeletonCard.jsx'
@@ -9,6 +9,7 @@ const YEARS = Array.from({ length: 30 }, (_, i) => CURRENT_YEAR - i)
 
 export default function WatchesPage({ onBack, onPackages, user, onNavigate }) {
   const [watches, setWatches]   = useState(null)
+  const [plateWatches, setPlateWatches] = useState([])
   const [error, setError]       = useState(null)
   const [accessDenied, setAccessDenied] = useState(false)
   const [adding, setAdding]     = useState(false)
@@ -26,6 +27,7 @@ export default function WatchesPage({ onBack, onPackages, user, onNavigate }) {
     try {
       const data = await fetchUserWatches()
       setWatches(data)
+      fetchPlateWatches().then(setPlateWatches).catch(() => {})
     } catch (e) {
       if (e.message === 'FORBIDDEN') setAccessDenied(true)
       else setError('שגיאה בטעינת המעקבים')
@@ -271,6 +273,41 @@ export default function WatchesPage({ onBack, onPackages, user, onNavigate }) {
               </div>
             )
           })}
+        </div>
+      )}
+
+      {/* ── Plate watches (follow one vehicle) ── */}
+      {plateWatches.length > 0 && (
+        <div style={{ marginTop: 22 }}>
+          <h2 style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>👀 מעקב אחרי רכב ספציפי</h2>
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12 }}>
+            התראה בטלגרם אם ישתנה משהו במרשם של הרכב (בעלות, טסט, ק״מ, ריקול).
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {plateWatches.map(w => (
+              <div key={w.id} className="card" style={{ margin: 0, padding: '14px 16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>{w.label || 'רכב'} · <span dir="ltr">{w.plate}</span></div>
+                    <div style={{ fontSize: 11, color: 'var(--hint)', marginTop: 3 }}>
+                      {w.active ? '🟢 פעיל' : '⏸️ מושהה'} · נוסף {w.created_at?.slice(0, 10)}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => window.Telegram?.WebApp?.showConfirm('למחוק את המעקב?', async (ok) => {
+                      if (!ok) return
+                      try {
+                        await deletePlateWatch(w.id)
+                        setPlateWatches(prev => prev.filter(x => x.id !== w.id))
+                      } catch { window.Telegram?.WebApp?.showAlert('שגיאה במחיקה') }
+                    })}
+                    title="מחק" aria-label={`מחק מעקב: ${w.label || w.plate}`}
+                    style={{ background: 'rgba(255,59,48,0.1)', border: '1px solid rgba(255,59,48,0.25)', borderRadius: 10, padding: '6px 10px', minWidth: 40, minHeight: 40, cursor: 'pointer', fontSize: 14 }}
+                  ><span aria-hidden="true">🗑️</span></button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

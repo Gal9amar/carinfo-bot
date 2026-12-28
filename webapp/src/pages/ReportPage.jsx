@@ -1,5 +1,5 @@
 import { useState, useEffect, Fragment } from 'react'
-import { fetchVehicle, fetchMarketPrice, requestPdfReport, fetchNote, saveNote, createUserWatch, fetchUserWatches, checkGarage, addToGarage } from '../api.js'
+import { fetchVehicle, fetchMarketPrice, requestPdfReport, fetchNote, saveNote, createUserWatch, fetchUserWatches, checkGarage, addToGarage, fetchPlateWatches, createPlateWatch } from '../api.js'
 import { MAKE_EN, MODEL_EN } from '../vehicleNames.js'
 import LicensePlate from '../components/LicensePlate.jsx'
 import BackButton from '../components/BackButton.jsx'
@@ -422,6 +422,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
   const [noteDirty, setNoteDirty] = useState(false)
   const [noteSaving, setNoteSaving] = useState(false)
   const [watchState, setWatchState] = useState('idle') // idle | loading | done | error | exists
+  const [plateWatchState, setPlateWatchState] = useState('idle') // idle | loading | done | error | exists
   const [garageEntry, setGarageEntry] = useState(undefined) // undefined=loading, null=none, obj=owned
   const [buying, setBuying] = useState(false)
   const [buyPrice, setBuyPrice] = useState('')
@@ -449,7 +450,13 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
     fetchVehicle(plate)
       .then(r => {
         revealRecord(r)
-        checkGarage(plate).then(setGarageEntry).catch(() => setGarageEntry(null))
+        const realPlate = String(r.mispar_rechev || plate)   // VIN search resolves to the plate
+        checkGarage(realPlate).then(setGarageEntry).catch(() => setGarageEntry(null))
+        if (user?.show_watch) {
+          fetchPlateWatches().then(list => {
+            if (list.some(w => String(w.plate) === realPlate && w.active)) setPlateWatchState('exists')
+          }).catch(() => {})
+        }
         const mk = String(r.tozeret_nm || '').trim()
         const mdl = String(r.kinuy_mishari || r.degem_nm || '').trim()
         const yr = r.shnat_yitzur ? String(r.shnat_yitzur) : ''
@@ -462,7 +469,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
             if (exists) setWatchState('exists')
           }).catch(() => {})
         }
-        return fetchMarketPrice(plate)
+        return fetchMarketPrice(String(r.mispar_rechev || plate))
           .then(d => setMarketData(d))
           .catch(() => setMarketData(null))
       })
@@ -680,6 +687,28 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
             <span dir="ltr" style={{ fontWeight: 500, textAlign: 'end' }}>{val}</span>
           </div>
         ))}
+        {authorized && marketData?.trend?.points?.length >= 2 && (() => {
+          const pts = marketData.trend.points
+          const vals = pts.map(p => p.median)
+          const minV = Math.min(...vals), maxV = Math.max(...vals)
+          const range = (maxV - minV) || 1
+          const coords = pts.map((p, i) =>
+            `${(i / (pts.length - 1)) * 100},${26 - ((p.median - minV) / range) * 22}`).join(' ')
+          const ch = marketData.trend.change_90d || marketData.trend.change_30d
+          return (
+            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(0,100,200,0.1)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
+                <span style={{ color: 'var(--hint)' }}>📈 מגמת מחיר ({marketData.trend.span_days} ימים)</span>
+                {ch && <span style={{ fontWeight: 700, color: ch.pct > 0 ? '#177a33' : ch.pct < 0 ? '#c53030' : 'var(--hint)' }}>
+                  {ch.pct > 0 ? '▲' : ch.pct < 0 ? '▼' : ''} {Math.abs(ch.pct)}% ב־{ch.days} ימים
+                </span>}
+              </div>
+              <svg viewBox="0 0 100 30" preserveAspectRatio="none" style={{ width: '100%', height: 36, display: 'block' }} aria-hidden="true">
+                <polyline points={coords} fill="none" stroke="#0066d6" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+              </svg>
+            </div>
+          )
+        })()}
         {/* Yad2 button — active for authorized, disabled for others */}
         {authorized && marketData?.yad2_url ? (
           <a href={marketData.yad2_url} target="_blank" rel="noopener noreferrer" style={{
@@ -782,6 +811,36 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
           {watchState === 'loading' ? '⏳ מוסיף מעקב...' : '🔔 הוסף מעקב ביד2'}
         </button>
       )}
+      <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(0,100,200,0.1)' }}>
+        <div style={{ fontSize: 13, color: 'var(--hint)', marginBottom: 8 }}>
+          👀 מעקב אחרי הרכב הזה — התראה בטלגרם אם ישתנה משהו במרשם (בעלות, טסט, ק״מ, ריקול).
+        </div>
+        {plateWatchState === 'exists' || plateWatchState === 'done' ? (
+          <div role="status" style={{ textAlign: 'center', color: '#177a33', fontWeight: 700, fontSize: 14, padding: '4px 0' }}>
+            ✅ עוקב אחרי הרכב הזה
+          </div>
+        ) : plateWatchState === 'error' ? (
+          <div role="alert" style={{ textAlign: 'center', color: '#c53030', fontSize: 13, padding: '4px 0' }}>
+            ❌ שגיאה בהוספת המעקב. ייתכן שהגעת למגבלת המעקבים.
+          </div>
+        ) : (
+          <button
+            onClick={async () => {
+              setPlateWatchState('loading')
+              try { await createPlateWatch(plateNum); setPlateWatchState('done') }
+              catch { setPlateWatchState('error') }
+            }}
+            disabled={plateWatchState === 'loading'}
+            style={{
+              display: 'block', width: '100%', padding: '9px 0',
+              background: plateWatchState === 'loading' ? 'rgba(0,0,0,0.12)' : '#0066d6',
+              color: plateWatchState === 'loading' ? 'var(--hint)' : '#fff',
+              borderRadius: 10, fontSize: 13, fontWeight: 700,
+              border: 'none', cursor: plateWatchState === 'loading' ? 'not-allowed' : 'pointer',
+            }}
+          >{plateWatchState === 'loading' ? '⏳ מוסיף מעקב...' : '👀 עקוב אחרי הרכב הזה'}</button>
+        )}
+      </div>
     </div>
     </PremiumLock>
   )

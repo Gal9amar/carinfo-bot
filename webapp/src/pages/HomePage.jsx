@@ -28,6 +28,7 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
   const plan = getPlan(user)
   const globalBenefit = getGlobalBenefit(user)
   const digits = plateInput.replace(/\D/g, '')
+  const isVin = /[A-Za-z]/.test(plateInput)
 
   useEffect(() => {
     if (!user) return
@@ -42,7 +43,11 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
   }, [user?.id])
 
   function handleSearch() {
-    if (digits.length >= 5 && !searchBlocked) onSearchPlate(digits)
+    if (searchBlocked) return
+    if (isVin) {
+      const vin = plateInput.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+      if (vin.length === 17) onSearchPlate(vin)
+    } else if (digits.length >= 5) onSearchPlate(digits)
   }
 
   const tiles = [
@@ -155,7 +160,7 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
       <div className="card" style={{ padding: 20, border: SUBTLE_BORDER }}>
         <h2 style={{ margin: '0 0 4px', fontWeight: 700, fontSize: 20 }}>בדיקת רכב</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: '0 0 16px', lineHeight: 1.5 }}>
-          מספר רישוי, וזה הכל. דוח היסטוריה, בעלות ושעבודים תוך שניות.
+          מספר רישוי או מספר שלדה (VIN), וזה הכל. דוח היסטוריה ובעלות תוך שניות.
         </p>
 
         <form
@@ -174,17 +179,23 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
               <span>IL</span>
             </div>
             <input
-              type="tel"
-              inputMode="numeric"
-              aria-label="מספר רישוי"
+              type="text"
+              inputMode={isVin ? 'text' : 'numeric'}
+              aria-label="מספר רישוי או מספר שלדה"
               placeholder="12-345-67"
-              maxLength={10}
+              maxLength={17}
               value={plateInput}
-              onChange={e => setPlateInput(formatPlateInput(e.target.value))}
+              onChange={e => {
+                const raw = e.target.value
+                // Letters -> VIN mode (17 chars, uppercase); digits -> plate formatting
+                setPlateInput(/[A-Za-z]/.test(raw)
+                  ? raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 17)
+                  : formatPlateInput(raw))
+              }}
               style={{
                 flex: 1, minWidth: 0, border: 0, outline: 'none', background: 'transparent',
                 textAlign: 'center', fontFamily: '"Arial Black", Arial, sans-serif', fontWeight: 900,
-                fontSize: 30, letterSpacing: 3, color: '#111',
+                fontSize: isVin ? 17 : 30, letterSpacing: isVin ? 1 : 3, color: '#111',
               }}
             />
           </div>
@@ -193,7 +204,7 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
             type="submit"
             className="btn btn-primary"
             style={{ marginTop: 14 }}
-            disabled={digits.length < 5 || searchBlocked}
+            disabled={(isVin ? plateInput.length !== 17 : digits.length < 5) || searchBlocked}
           >
             חפש רכב
           </button>
