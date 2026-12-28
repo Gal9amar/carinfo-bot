@@ -20,6 +20,7 @@ function chipPlate(plate) {
 
 export default function HomePage({ user, onNavigate, onSearchPlate }) {
   const [plateInput, setPlateInput] = useState('')
+  const [vinMode, setVinMode] = useState(false)
   const [recent, setRecent] = useState([])
 
   const maintenance  = !!user?.maintenance
@@ -28,7 +29,7 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
   const plan = getPlan(user)
   const globalBenefit = getGlobalBenefit(user)
   const digits = plateInput.replace(/\D/g, '')
-  const isVin = /[A-Za-z]/.test(plateInput)
+  const isVin = vinMode || /[A-Za-z]/.test(plateInput)
 
   useEffect(() => {
     if (!user) return
@@ -160,7 +161,9 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
       <div className="card" style={{ padding: 20, border: SUBTLE_BORDER }}>
         <h2 style={{ margin: '0 0 4px', fontWeight: 700, fontSize: 20 }}>בדיקת רכב</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: '0 0 16px', lineHeight: 1.5 }}>
-          מספר רישוי או מספר שלדה (VIN), וזה הכל. דוח היסטוריה ובעלות תוך שניות.
+          {isVin
+            ? 'מספר שלדה (VIN) — 17 תווים מהרישיון או מהרכב עצמו.'
+            : 'מספר רישוי — 5–8 ספרות, וזה הכל. דוח היסטוריה ובעלות תוך שניות.'}
         </p>
 
         <form
@@ -181,16 +184,21 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
             <input
               type="text"
               inputMode={isVin ? 'text' : 'numeric'}
-              aria-label="מספר רישוי או מספר שלדה"
-              placeholder="12-345-67"
-              maxLength={17}
+              aria-label={isVin ? 'מספר שלדה' : 'מספר רישוי'}
+              placeholder={isVin ? 'WVWZZZ1KZAW000001' : '12-345-67'}
+              maxLength={isVin ? 17 : 10}
               value={plateInput}
               onChange={e => {
                 const raw = e.target.value
-                // Letters -> VIN mode (17 chars, uppercase); digits -> plate formatting
-                setPlateInput(/[A-Za-z]/.test(raw)
-                  ? raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 17)
-                  : formatPlateInput(raw))
+                if (isVin) {
+                  setPlateInput(raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 17))
+                } else if (/[A-Za-z]/.test(raw)) {
+                  // A letter in plate mode means it's a VIN: open the long field.
+                  setVinMode(true)
+                  setPlateInput(raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 17))
+                } else {
+                  setPlateInput(formatPlateInput(raw))
+                }
               }}
               style={{
                 flex: 1, minWidth: 0, border: 0, outline: 'none', background: 'transparent',
@@ -201,9 +209,26 @@ export default function HomePage({ user, onNavigate, onSearchPlate }) {
           </div>
 
           <button
+            type="button"
+            onClick={() => {
+              setVinMode(!isVin)
+              setPlateInput(isVin
+                ? formatPlateInput(plateInput)
+                : plateInput.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 17))
+            }}
+            style={{
+              display: 'block', margin: '10px auto 0', background: 'none', border: 'none',
+              color: 'var(--primary)', fontSize: 14, fontWeight: 700, cursor: 'pointer',
+              padding: '6px 10px', minHeight: 40,
+            }}
+          >
+            {isVin ? 'חיפוש לפי מספר רישוי במקום' : 'יש לי מספר שלדה (VIN) במקום'}
+          </button>
+
+          <button
             type="submit"
             className="btn btn-primary"
-            style={{ marginTop: 14 }}
+            style={{ marginTop: 8 }}
             disabled={(isVin ? plateInput.length !== 17 : digits.length < 5) || searchBlocked}
           >
             חפש רכב
