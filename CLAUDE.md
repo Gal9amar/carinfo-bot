@@ -18,7 +18,7 @@ Israeli vehicle lookup service — Telegram Bot + React Mini App (WebApp), monet
 - **Frontend**: React 18 + Vite (JS, no TypeScript, no router, no tests), built to `webapp/dist` and served by FastAPI at `/`.
 - **Deployment**: Render.com, Docker (Python 3.12 + Node 20; `npm ci && npm run build` inside the image), port 8080, health check `/health`.
 - **Data sources**: data.gov.il (vehicle registry, many resources), Yad2 (market price + new-listing alerts, geo-blocked outside Israel → proxy), car images (`image_api`).
-- **No automated tests / CI.** Verification is manual — see `.claude/skills/qa-verify-change`.
+- **Tests / CI**: `tests/` (stdlib unittest, local file DB) + `.github/workflows/ci.yml` (compileall, unit tests, webapp build on push to main). Deeper verification is still manual — see `.claude/skills/qa-verify-change`.
 
 ---
 
@@ -55,6 +55,9 @@ carinfo-bot/
 │   ├── rich.py             # sendRichMessage client (tables), gated by bot_settings.rich_messages_enabled
 │   ├── messages.py         # ALL user/admin bot copy: HTML builders, personal tone, first-name greeting
 │   ├── pdf_report.py       # PDF report (reportlab + python-bidi)
+│   ├── plate_watch.py        # follow one vehicle: snapshot diff + daily change alerts
+│   ├── price_history.py      # Yad2 median snapshots per make/model/year + trend
+│   ├── error_alerts.py       # throttled, secret-safe admin DMs for unhandled errors
 │   ├── tickets.py  activity.py  cache.py(1h TTL)  
 │   ├── notifier.py         # callback registry: api.py ↔ bot.py decoupling
 │   └── api/{gov_api.py, image_api.py}
@@ -104,6 +107,8 @@ Created idempotently at startup (`init_db()` in `src/db.py` plus per-module `ini
 |-------|---------|
 | **owned_vehicles**, **owned_vehicle_expenses** | "Garage": cars the user bought (purchase/sale data, expenses) |
 | **yad2_watches** | user_id, make, model, year, seen_ids, active — new-listing alerts |
+| **plate_watches** | user_id, plate, label, snapshot(JSON), active — follow one vehicle; daily job diffs the registry snapshot (ownership/test/km/colour/inactive/scrapped/recalls/import/tag) and DMs changes. Premium (same `yad2_watch` gate), max 10/user |
+| **yad2_price_history** | (make, model, year, recorded_on) PK, median, avg, listings — one snapshot/day recorded organically on fresh market fetches; trend needs ≥7 days span |
 | **levi_sessions** | user_id PK, phone, uuid (device id sent to Levi), token (JWT, NULL until the SMS code is validated) — Levi Yitzhak login (`src/levi.py`) |
 | **tickets**, **ticket_replies** | Support threads |
 | **activity_log** | Audit log (event_type, user, description) |
@@ -147,7 +152,7 @@ Auth: header `X-Init-Data` = Telegram WebApp initData, HMAC-validated with the b
 | Vehicle | `GET /api/vehicle/{plate}` (logs a lookup, no quota, 404 not found) · `/api/vehicle/{plate}/pdf` · `/api/vehicle/{plate}/market-price` · `GET /api/vehicle/{plate}/levi` (+ `POST …/levi/calc`, `GET /api/levi/owners|status`, `POST /api/levi/send-sms|validate|logout`; gated by `levi_open` → 403 `locked`; `comparison` only for users who may see Yad2 market data) · `GET /api/vehicle/{plate}/insurance` (gated by `insurance_open`) · `GET/POST /api/notes/{plate}` |
 | Payment | `POST /api/payment/initiate` (`package_id` XOR `product_id`, `quantity`, `intent_only`) · `POST /api/payment/promote` (intent→created + notify admin) |
 | Garage | `GET/POST /api/user/garage` · `GET …/check/{plate}` · `PATCH/DELETE …/{id}` · `POST …/{id}/sell` · `POST …/{id}/expenses` · `DELETE …/{id}/expenses/{eid}` |
-| Alerts | `GET /api/watches/makes`, `/api/watches/models` · `GET/POST /api/user/watches` · `DELETE …/{id}` · `PATCH …/{id}/toggle` |
+| Alerts | `GET /api/watches/makes`, `/api/watches/models` · `GET/POST /api/user/watches` · `DELETE …/{id}` · `PATCH …/{id}/toggle` · `GET/POST /api/user/plate-watches` · `DELETE …/{id}` (POST takes a plate or VIN) |
 | Support | `POST/GET /api/tickets` · `GET /api/tickets/{id}` · `POST …/{id}/reply` · `POST /api/tickets/upload` (multipart `file`; png/jpg/webp/gif ≤5MB, magic-byte checked, no SVG → `{url:"/uploads/t….ext"}`; any signed-in user incl. admin). `create`/`reply` (user and admin) take an optional `image_url` (must be one of those uploads) and may be image-only; stored in `tickets.image_url` / `ticket_replies.image_url` |
 
 ### Admin (`/api/admin/…`)
@@ -202,6 +207,12 @@ Link `https://t.me/{BOT_USERNAME}?start=ref_{referrer_id}` → `/start ref_X` �
 
 ### Report layout (admin-controlled)
 `src/report_layout.py` — order + visibility of every component of the report's **Summary** and **Full** tabs (`bot_settings.report_layout`, normalised against the component catalogue so new components never break a saved layout). Public `GET /api/report-layout`; admin `GET/POST /api/admin/report-layout` (`{summary,full}` or `{reset:true}`); admin tab **סדר הדוח**. `ReportPage.jsx` renders sections from an id→element map in layout order (default order shown immediately). Add a component = add it to `COMPONENTS` in `report_layout.py` AND the ReportPage map.
+
+### Plate watch + price trend + VIN (added 2026-12-28)
+- **VIN lookup**: a 17-char chassis number is accepted everywhere a plate is (bot text, `/compare`, Mini App search, `/api/vehicle/{vin}` and sub-endpoints via `api._resolve_plate`). `gov_api.fetch_plate_by_vin` searches `misgeret` (main/inactive/motorcycle) and `mispar_shilda` (heavy) in parallel, uppercase only, and verifies the returned chassis matches.
+- **Plate watch** (`src/plate_watch.py`): result-card button `pwatch|add|PLATE` (bot + Mini App alerts card + Watches page list), Premium via the `yad2_watch` gate, max 10. Daily 10:30 IL job fetches each watched plate once (shared across watchers), diffs `snapshot_of(record)`; unknown→known is not a change. Baseline is claimed before sending and restored on temporary send failure; blocked users are deactivated. Deleted with the account (`delete_user_data`).
+- **Price trend** (`src/price_history.py`): `get_market_price_cached` records today's median on a fresh fetch (≥3 listings only). `/market-price` returns `trend` **only when authorized** (derived from market numbers — same leak rule); Mini App draws a sparkline + % vs ~30/90 days; bot card shows a trend line when the market was fetched. History starts empty — no backfill, trend appears after ~a week of lookups per model.
+- **Error alerts** (`src/error_alerts.py`): bot `add_error_handler` + FastAPI exception handler DM the admin, throttled to 1/hour per signature, sanitised (no tracebacks/tokens).
 
 ### Alerts ("watches", Yad2)
 Users watch make/model/year; `_yad2_watch_job` runs every 30 min and DMs new listings. Limit per user = `users.watch_quota` ▸ `yad2_watch_max` ▸ 5. More alerts are sold as `package_type='alerts'`.
@@ -268,7 +279,7 @@ Seeded when table empty: ♾️ מנוי חודשי ₪25 (`searches=-1`), plus 
 
 Commands: `/start [ref_UID]`, `/help`, `/status`, `/code` (conversation), `/admin`, `/buy`, `/compare A B`, `/mirror_here` (admin, in the topic), `/mirror_set <t.me/c/… topic link>` (admin, anywhere; sends a test message first), `/mirror_off`, `/myid`, `/optout`, `/optin`, `/levi` + admin-menu button "📗 בדיקת מחירון לוי יצחק" (**admin only for now**; conversation: phone or shared contact → Levi Yitzhak SMS code → token in `levi_sessions` → plate lookup via `/main/new-get-by-licence-plate/`, shows base list price + a raw-JSON button; 10-min idle timeout; typed phone/code are masked in the mirror via `user_data["levi_step"]`), `/levi_logout`. Result card buttons: full report, `rem|add|PLATE` (test reminder), `cmp|start|PLATE` (compare), garage/alerts deep links, share.
 Callbacks: `new_search`, `show_packages`, `pkg|`, `buy|`, `paid|`, `approve|`, `decline|`, `deliver|`, `history`/`hist_plate|`, `pdf_report`, `share_report`, `how_it_works`, `back_to_start`, `adm|`, `admpkg|`, `usr|`/`ugrant|`/`utoggle|`, `broadcast_optout|optin`, `chat_admin`, `admin_panel`. Telegram invoice payments handled via pre-checkout + successful-payment handlers. Any text → plate lookup (`handle_plate`).
-Jobs (JobQueue): daily expiry reminders (06:00 UTC), hourly `expire_subscriptions`, every 30 min Yad2 watch alerts, daily 07:00 UTC test reminders, every 3 s `mirror_flush` (sends ONE queued mirror op per tick to respect Telegram's ~20 msgs/min group limit).
+Jobs (JobQueue): daily expiry reminders (09:00 IL), hourly `expire_subscriptions`, every 30 min Yad2 watch alerts, daily 10:00 IL test reminders, daily 10:30 IL plate-watch checks, every 3 s `mirror_flush` (sends ONE queued mirror op per tick to respect Telegram's ~20 msgs/min group limit).
 The bot is built with `mirror.MirrorBot` (an `ExtBot` subclass): every `send_message` / `edit_message_text` / `send_photo` / `send_document` (and `delete_message`) is reported to the mirror, which re-sends the same HTML/photo/file/table to the group as a reply to the user's action header; buttons in the copy are inert (`mirror|noop`), URL buttons stay links; a blocking `TypeHandler` in group -1 records incoming updates first so the feed is in order. Mini App actions are mirrored as one 📱 header line each (no copy of the screen): a pure-ASGI middleware in `api.py` (`_MiniAppMirrorMiddleware`) reports authenticated, non-admin `/api/` calls after the response; `mirror.describe_api_call` maps them (lookups, PDF, market price, payment start/promote, garage, watches, tickets, notes, app open throttled to 1/30 min); page views are not shown. Sub-toggle `mirror_miniapp` (default 1, web admin only).
 Scheduled broadcasts: admin panel → שידור → "תזמן לשעה מאוחרת" (`POST /api/admin/broadcast` with `send_at`; `GET/DELETE /api/admin/broadcast/scheduled[/id]`). Job `scheduled_broadcast` (every 30 s) sweeps (`missed` if >3 h late, `interrupted` if stuck sending >30 min — never auto-resent), claims due rows atomically (token UPDATE, no double sends) and sends via `_do_broadcast[_photo]`; the admin gets a DM report. Times stored UTC; the web UI sends ISO-UTC from the device's `datetime-local`. Bot-menu broadcast stays immediate-only.
 Test reminders: `test_reminders` table (unique user+plate); stop with `rem|stop|ID`. `_lookup_flow` in `bot.py` is the shared lookup path (typed plates).

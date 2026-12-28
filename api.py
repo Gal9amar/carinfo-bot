@@ -30,7 +30,7 @@ WEBAPP_URL   = os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_U
 # Changes every deploy (Render sets RENDER_GIT_COMMIT automatically) so the
 # webapp can detect a new release and force-reload instead of running stale
 # cached JS. Falls back to process start time for non-Render environments.
-APP_VERSION = "1794000007"
+APP_VERSION = "1794000008"
 
 api = FastAPI()
 
@@ -75,6 +75,22 @@ class _MiniAppMirrorMiddleware:
 
 
 api.add_middleware(_MiniAppMirrorMiddleware)
+
+
+@api.exception_handler(Exception)
+async def _unhandled_error(request: Request, exc: Exception):
+    import logging
+    logging.getLogger("api").error("Unhandled API error %s %s: %s",
+                                   request.method, request.url.path, exc, exc_info=exc)
+    try:
+        from src.error_alerts import format_alert
+        from src.notifier import notify_admin_text
+        text = format_alert(f"api {request.method} {request.url.path}", exc)
+        if text:
+            await notify_admin_text(text)
+    except Exception:
+        pass
+    return JSONResponse(status_code=500, content={"detail": "server_error"})
 
 
 def _validate_init_data(init_data: str) -> dict | None:
@@ -274,6 +290,18 @@ def _digits(plate: str) -> str:
     return re.sub(r"\D", "", plate or "")
 
 
+async def _resolve_plate(raw: str) -> str:
+    """Plate number as-is, or a VIN (מספר שלדה) resolved to its plate. 404 when
+    the chassis number is not in the registry."""
+    from src.api.gov_api import is_vin, fetch_plate_by_vin
+    if is_vin(raw or ""):
+        plate = await fetch_plate_by_vin(raw)
+        if not plate:
+            raise HTTPException(status_code=404, detail="Vehicle not found")
+        return plate
+    return _digits(raw)
+
+
 async def _require_levi(user: dict = Depends(_get_user)) -> dict:
     """Entitled to the Levi Yitzhak feature (admin always; others per levi_enabled / subscriber / public window)."""
     from src.features import levi_open
@@ -374,7 +402,7 @@ async def _levi_with_comparison(user_id: int, plate: str, price, summary: dict) 
 async def vehicle_levi(plate: str, user: dict = Depends(_require_levi)):
     from src import levi
     await _ensure_not_maintenance(user)
-    plate = _digits(plate)
+    plate = await _resolve_plate(plate)
     uid = int(user["id"])
     try:
         res = await levi.lookup_plate(uid, plate)
@@ -389,7 +417,7 @@ async def vehicle_levi(plate: str, user: dict = Depends(_require_levi)):
 async def vehicle_levi_calc(plate: str, body: LeviCalcBody, user: dict = Depends(_require_levi)):
     from src import levi
     await _ensure_not_maintenance(user)
-    plate = _digits(plate)
+    plate = await _resolve_plate(plate)
     uid = int(user["id"])
     if not 0 <= body.km <= 999_999:
         raise HTTPException(status_code=400, detail="קילומטראז' לא תקין")
@@ -421,7 +449,7 @@ async def vehicle_insurance(plate: str, user: dict = Depends(_get_user)):
         raise HTTPException(status_code=403, detail="locked")
     await _ensure_not_maintenance(user)
     try:
-        return await insurance.check_plate(_digits(plate))
+        return await insurance.check_plate(await _resolve_plate(plate))
     except insurance.InsuranceError as e:
         raise HTTPException(status_code=502, detail=str(e))
 
@@ -958,7 +986,7 @@ async def get_vehicle(plate: str, user: dict = Depends(_get_user)):
     from src.cache import cache
     from src.users import is_allowed, increment_search
     await _ensure_not_maintenance(user)
-    plate = plate.replace("-", "").replace(" ", "")
+    plate = await _resolve_plate(plate)
 
     uid      = int(user["id"])
     username = user.get("username") or ""
@@ -1014,8 +1042,8 @@ async def compare_vehicles(plate: str, other: str, user: dict = Depends(_get_use
     from src.users import is_allowed, increment_search
     from src.formatter import _compare_rows, _compare_title
     await _ensure_not_maintenance(user)
-    plate = plate.replace("-", "").replace(" ", "")
-    other = other.replace("-", "").replace(" ", "")
+    plate = await _resolve_plate(plate)
+    other = await _resolve_plate(other)
     if plate == other:
         raise HTTPException(status_code=400, detail="same_plate")
     uid = int(user["id"])
@@ -1054,7 +1082,7 @@ async def get_vehicle_pdf(plate: str, user: dict = Depends(_get_user)):
     from src.db import get_bot_setting
     await _ensure_not_maintenance(user)
     import asyncio as _asyncio
-    plate = plate.replace("-", "").replace(" ", "")
+    plate = await _resolve_plate(plate)
     user_id = int(user["id"])
 
     if not await feature_open(user_id, "pdf_report"):
@@ -2865,7 +2893,7 @@ async def vehicle_market_price(plate: str, user: dict = Depends(_get_user)):
     allowed      = await yad2_market_authorized(user_id)
 
     # Always fetch data — unauthorized users see a blurred teaser
-    clean = plate.replace("-", "").replace(" ", "")
+    clean = await _resolve_plate(plate)
     record = cache.get(clean)
     if record is None:
         record = await fetch_vehicle_data(clean)
@@ -2879,6 +2907,13 @@ async def vehicle_market_price(plate: str, user: dict = Depends(_get_user)):
     year  = record.get("shnat_yitzur") or ""
     market = await get_market_price_cached(make, model, year)
 
+    # Price trend is derived from the market numbers: authorized users only,
+    # exactly like the numbers themselves (locked users get null, no leak).
+    trend = None
+    if allowed and market:
+        from src.price_history import get_trend
+        trend = await get_trend(make, model, year)
+
     public_label = (await get_bot_setting("yad2_market_public_label")) or "" if public_on else ""
     return {
         "authorized":   allowed,
@@ -2886,6 +2921,7 @@ async def vehicle_market_price(plate: str, user: dict = Depends(_get_user)):
         "year":         year,
         "yad2_url":     build_url(record) if allowed else None,
         "market":       market,
+        "trend":        trend,
     }
 
 
@@ -3077,6 +3113,50 @@ async def user_toggle_watch(watch_id: int, user: dict = Depends(_get_user)):
     if not w:
         raise HTTPException(status_code=404)
     await toggle_watch(watch_id, user_id, not w["active"])
+    return {"ok": True}
+
+
+# ── Plate watches (follow one vehicle; Premium, same gate as Yad2 alerts) ────
+class PlateWatchBody(BaseModel):
+    plate: str
+
+
+@api.get("/api/user/plate-watches")
+async def user_get_plate_watches(user: dict = Depends(_get_user)):
+    from src import plate_watch as _pw
+    if not await _check_watch_access(user):
+        raise HTTPException(status_code=403, detail="אין גישה לפיצ'ר המעקב")
+    return await _pw.list_watches(int(user["id"]))
+
+
+@api.post("/api/user/plate-watches")
+async def user_create_plate_watch(body: PlateWatchBody, user: dict = Depends(_get_user)):
+    from src import plate_watch as _pw
+    from src.api.gov_api import fetch_vehicle_data
+    from src.cache import cache
+    if not await _check_watch_access(user):
+        raise HTTPException(status_code=403, detail="אין גישה לפיצ'ר המעקב")
+    await _ensure_not_maintenance(user)
+    uid = int(user["id"])
+    plate = await _resolve_plate(body.plate)
+    if not await _pw.get_watch(uid, plate) and await _pw.count_active(uid) >= _pw.MAX_PLATE_WATCHES:
+        raise HTTPException(status_code=400, detail="הגעת למספר המעקבים המקסימלי")
+    record = cache.get(plate)
+    if record is None:
+        record = await fetch_vehicle_data(plate)
+        if record:
+            cache.set(plate, record)
+    if not record:
+        raise HTTPException(status_code=404, detail="רכב לא נמצא")
+    watch = await _pw.add_watch(uid, plate, record)
+    return {k: v for k, v in watch.items() if k != "snapshot"}
+
+
+@api.delete("/api/user/plate-watches/{watch_id}")
+async def user_delete_plate_watch(watch_id: int, user: dict = Depends(_get_user)):
+    from src import plate_watch as _pw
+    if not await _pw.delete_watch(watch_id, int(user["id"])):
+        raise HTTPException(status_code=404)
     return {"ok": True}
 
 

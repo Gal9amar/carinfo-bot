@@ -24,7 +24,7 @@ from telegram.ext import (
     ContextTypes, filters,
 )
 
-from src.api.gov_api import fetch_vehicle_data
+from src.api.gov_api import fetch_vehicle_data, fetch_plate_by_vin, is_vin
 from src.cache import cache
 from src.db import init_db
 from src.users import (
@@ -40,6 +40,7 @@ from src.users import (
 )
 from src.rich import send_rich_message, rich_enabled
 from src import reminders as _rem
+from src import plate_watch as _pw
 from src import mirror
 from src.formatter import (
     quick_summary_rich,
@@ -196,6 +197,7 @@ def build_result_keyboard(
         row2 = [InlineKeyboardButton("🔔 תזכורת טסט", callback_data=f"rem|add|{plate}")]
         row2.append(InlineKeyboardButton("⚖️ השוואה", callback_data=f"cmp|start|{plate}"))   # open to everyone
         rows.append(row2)
+        rows.append([InlineKeyboardButton("👀 עקוב אחרי הרכב הזה", callback_data=f"pwatch|add|{plate}")])
         row3 = []
         if "yad2_watch" in features:
             row3.append(InlineKeyboardButton("👀 מעקב מודעות", web_app=WebAppInfo(url=f"{webapp_url}/?page=watches")))
@@ -2166,6 +2168,13 @@ async def handle_plate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     plate = normalize_plate(raw)
 
+    if is_vin(raw):
+        resolved = await fetch_plate_by_vin(raw)
+        if not resolved:
+            await update.message.reply_text(M.not_found(name, raw.strip().upper()), parse_mode=HTML)
+            return
+        plate = resolved
+
     if not PLATE_RE.match(plate) or len(plate) < 5:
         await update.message.reply_text(M.invalid_plate(name), parse_mode=HTML)
         return
@@ -2400,7 +2409,13 @@ async def _compare_flow(message, tg_user, chat_id: int, context, plate_a: str, p
 
 async def cmd_compare(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     name = _first_name(update.effective_user)
-    plates = [normalize_plate(a) for a in (context.args or [])]
+    plates = []
+    for a in (context.args or []):
+        if is_vin(a):
+            resolved = await fetch_plate_by_vin(a)
+            plates.append(resolved or "")
+        else:
+            plates.append(normalize_plate(a))
     if len(plates) != 2 or not all(PLATE_RE.match(p) and len(p) >= 5 for p in plates):
         await update.message.reply_text(M.compare_need_two(name), parse_mode=HTML)
         return
@@ -2449,6 +2464,53 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
         M.reminder_set(name, plate, rem["label"], tokef.isoformat(), days),
         parse_mode=HTML,
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔕 הפסק תזכורות", callback_data=f"rem|stop|{rem['id']}")]]),
+    )
+
+
+async def handle_plate_watch_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """pwatch|add|PLATE -> follow this vehicle (Premium); pwatch|stop|ID -> stop."""
+    query = update.callback_query
+    user = query.from_user
+    name = _first_name(user)
+    parts = query.data.split("|")
+    if parts[1] == "stop":
+        ok = await _pw.stop_watch(int(parts[2]), user.id)
+        await query.answer("🔕 הופסק" if ok else "לא נמצא")
+        if ok:
+            await query.edit_message_reply_markup(reply_markup=None)
+        return
+    plate = parts[2]
+    from src.features import feature_open
+    if not await feature_open(user.id, "yad2_watch"):
+        await query.answer()
+        await query.message.reply_text(
+            M.feature_locked(name, "מעקב אחרי רכב"), parse_mode=HTML,
+            reply_markup=_payment_keyboard(user.id == ADMIN_ID),
+        )
+        return
+    if await is_blocked(user.id) or await _maintenance_blocks(user.id):
+        await query.answer()
+        return
+    if not await _pw.get_watch(user.id, plate) and await _pw.count_active(user.id) >= _pw.MAX_PLATE_WATCHES:
+        await query.answer("הגעת למספר המעקבים המקסימלי", show_alert=True)
+        return
+    record = context.user_data.get("last_record")
+    if not record or str(record.get("mispar_rechev")) != plate:
+        record = cache.get(plate)
+    if not record:
+        try:
+            record = await _get_record(plate)
+        except Exception:
+            record = None
+    await query.answer()
+    if not record:
+        await query.message.reply_text(M.lookup_error(name), parse_mode=HTML)
+        return
+    watch = await _pw.add_watch(user.id, plate, record)
+    await query.message.reply_text(
+        M.plate_watch_set(name, plate, watch["label"]),
+        parse_mode=HTML,
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔕 הפסק מעקב", callback_data=f"pwatch|stop|{watch['id']}")]]),
     )
 
 
@@ -2611,6 +2673,11 @@ async def _lookup_flow(message, tg_user, chat_id: int, context: ContextTypes.DEF
     if cmp:   # Levi list price vs the Yad2 median, with the percentage
         levi_rows = levi_rows + [(M.MARKET_CMP_LABEL, pricing.compare_text(cmp))]
     extra_rows = levi_rows + ins_rows
+    if market and market.get("_trend"):
+        from src.price_history import trend_text
+        _trend = trend_text(market["_trend"])
+        if _trend:
+            extra_rows = extra_rows + [("📈 מגמת מחיר יד2", _trend)]
 
     try:
         card = M.result_intro(name, plate) + quick_summary(record, extra_rows=extra_rows)
@@ -2960,6 +3027,20 @@ def main() -> None:
     logger.info("API server starting on port %s", os.environ.get("PORT", 8080))
 
     app = Application.builder().bot(mirror.MirrorBot(token)).post_init(_post_init).build()
+
+    async def _on_error(update, context):
+        exc = context.error
+        logger.error("Unhandled bot error: %s", exc, exc_info=exc)
+        try:
+            from src.error_alerts import format_alert
+            text = format_alert("bot", exc) if exc else None
+            if text and ADMIN_ID:
+                with mirror.quiet():
+                    await app.bot.send_message(ADMIN_ID, text, parse_mode=HTML)
+        except Exception:
+            pass
+
+    app.add_error_handler(_on_error)
     global _bot_instance
     _bot_instance = app.bot
     # Register the payment notifier so api.py can notify admin without importing bot
@@ -3199,6 +3280,7 @@ def main() -> None:
     app.add_handler(CommandHandler("optout", cmd_optout))
     app.add_handler(CommandHandler("optin",  cmd_optin))
     app.add_handler(CallbackQueryHandler(handle_reminder_callback, pattern=r"^rem\|"))
+    app.add_handler(CallbackQueryHandler(handle_plate_watch_callback, pattern=r"^pwatch\|"))
     app.add_handler(CallbackQueryHandler(handle_compare_callback,  pattern=r"^cmp\|start\|"))
     app.add_handler(CallbackQueryHandler(handle_broadcast_consent_callback, pattern=r"^broadcast_(optout|optin)$"))
     app.add_handler(CallbackQueryHandler(handle_user_callback,   pattern=r"^(usr|ugrant|utoggle)\|"))
@@ -3350,6 +3432,33 @@ def main() -> None:
         except Exception as e:
             logger.warning("Test reminders job error: %s", e)
 
+    async def _send_plate_watch_change(watch: dict, lines: list):
+        if await is_blocked(watch["user_id"]):
+            return None
+        text = M.plate_watch_change(await _name_of(watch["user_id"]), watch["plate"], watch["label"], lines)
+        try:
+            await app.bot.send_message(
+                watch["user_id"], text, parse_mode=HTML,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("🔍 בדוק את הרכב", callback_data=f"hist_plate|{watch['plate']}"),
+                    InlineKeyboardButton("🔕 הפסק מעקב", callback_data=f"pwatch|stop|{watch['id']}"),
+                ]]),
+            )
+        except Forbidden:
+            return None   # user blocked the bot: stop watching for them
+        await log_sent_message(watch["user_id"], _log_text(text), kind="plate_watch")
+        return True
+
+    async def _plate_watch_job(context):
+        try:
+            with mirror.quiet():
+                sent = await _pw.run_checks(_send_plate_watch_change, fetch_vehicle_data)
+            if sent:
+                mirror.note(f"👀 מעקב לוחיות: נשלחו {sent} התראות שינוי")
+            logger.info("plate watch: sent=%s", sent)
+        except Exception as e:
+            logger.warning("Plate watch job error: %s", e)
+
     async def _scheduled_broadcast_job(context):
         """Send broadcasts whose scheduled time has come; tell the admin how they went."""
         from src import scheduled_broadcast as sb
@@ -3414,6 +3523,11 @@ def main() -> None:
 
         app.job_queue.run_repeating(_mirror_flush_job, interval=3, first=6, name="mirror_flush")
         app.job_queue.run_repeating(_scheduled_broadcast_job, interval=30, first=20, name="scheduled_broadcast")
+        app.job_queue.run_daily(
+            _plate_watch_job,
+            time=_dt.time(hour=10, minute=30, tzinfo=_IL),   # 10:30 Israel time
+            name="plate_watch",
+        )
         app.job_queue.run_daily(
             _test_reminders_job,
             time=_dt.time(hour=10, minute=0, tzinfo=_IL),   # 10:00 Israel time
