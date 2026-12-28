@@ -358,3 +358,47 @@ async def fetch_vehicle_summary(plate: str) -> Optional[dict]:
         "year":  str(r.get("shnat_yitzur") or ""),
         "color": str(r.get("tzeva_rechev") or ""),
     }
+
+
+# ── VIN (מספר שלדה) lookup ───────────────────────────────────────────────────
+# The chassis number lives in `misgeret` on the main / inactive / motorcycle
+# registries and in `mispar_shilda` on the heavy-vehicle registry (verified
+# against data.gov.il field lists, 2026-12-28). Values are stored uppercase;
+# a lowercase filter matches nothing, so normalise before querying.
+import re as _re
+
+_VIN_RE = _re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")   # VIN alphabet excludes I, O, Q
+
+
+def normalize_vin(text: str) -> str:
+    return _re.sub(r"[^A-Za-z0-9]", "", str(text or "")).upper()
+
+
+def is_vin(text: str) -> bool:
+    return bool(_VIN_RE.match(normalize_vin(text)))
+
+
+async def fetch_plate_by_vin(vin: str) -> Optional[str]:
+    """Resolve a chassis number to its plate number, or None. Searches the
+    registries that carry a chassis field, in parallel."""
+    clean = normalize_vin(vin)
+    if not _VIN_RE.match(clean):
+        return None
+    targets = (
+        (RES_MAIN, "misgeret"),
+        (RES_INACTIVE, "misgeret"),
+        (RES_MOTORCYCLE, "misgeret"),
+        (RES_HEAVY_TRUCK, "mispar_shilda"),
+    )
+    async with httpx.AsyncClient(timeout=15, headers=GOV_HEADERS) as client:
+        results = await asyncio.gather(*[
+            _search_filter(client, res, {field: clean}, limit=1) for res, field in targets
+        ])
+    for recs in results:
+        if recs:
+            plate = str(recs[0].get("mispar_rechev") or "").replace("-", "").strip()
+            # Guard against a loose match: the returned chassis must be the one asked for.
+            returned = normalize_vin(str(recs[0].get("misgeret") or recs[0].get("mispar_shilda") or ""))
+            if plate.isdigit() and returned == clean:
+                return plate
+    return None
