@@ -3198,6 +3198,48 @@ def main() -> None:
     from src.notifier import register_broadcast_photo_notifier
     register_broadcast_photo_notifier(_do_broadcast_photo)
 
+    async def _do_broadcast_personalized(texts: dict, image_b64: str = "") -> dict:
+        """Like _do_broadcast_photo, but every recipient gets their own text
+        (e.g. gift days added + their personal total/expiry)."""
+        import base64, io as _io
+        from src.users import get_all_users
+        users = await get_all_users()
+        sent = failed = 0
+        try:
+            header, _, data = (image_b64 or "").partition(",")
+            photo_bytes = base64.b64decode(data if data else image_b64) if image_b64 else None
+        except Exception:
+            photo_bytes = None
+        with mirror.quiet():
+            for u in users:
+                uid = u.get("user_id")
+                if not uid or uid == ADMIN_ID or u.get("blocked"):
+                    continue
+                if not u.get("broadcast_consent", 1):
+                    continue
+                message = texts.get(uid) or texts.get(str(uid))
+                if not message:
+                    continue
+                try:
+                    text = M.broadcast(M.first_name(u.get("full_name", "")), message)
+                    if photo_bytes and len(text) <= 1024:
+                        await app.bot.send_photo(uid, photo=_io.BytesIO(photo_bytes), caption=text,
+                                                 parse_mode=HTML, reply_markup=_optout_kb)
+                    elif photo_bytes:
+                        await app.bot.send_photo(uid, photo=_io.BytesIO(photo_bytes))
+                        await app.bot.send_message(uid, text, parse_mode=HTML, reply_markup=_optout_kb)
+                    else:
+                        await app.bot.send_message(uid, text, parse_mode=HTML, reply_markup=_optout_kb)
+                    await log_sent_message(uid, _log_text(text), kind="broadcast")
+                    sent += 1
+                except Exception:
+                    failed += 1
+        mirror.note(f"📢 שידור אישי נשלח ל-{sent} משתמשים" + (f" ({failed} נכשלו)" if failed else ""))
+        return {"ok": True, "sent": sent, "failed": failed}
+
+    from src.notifier import register_personalized_broadcast_notifier
+    register_personalized_broadcast_notifier(_do_broadcast_personalized)
+
     STATUS_HE = {
         'created':   '🆕 הזמנה חדשה',
         'approved':  '✅ אושר',

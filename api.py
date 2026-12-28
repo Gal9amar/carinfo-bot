@@ -30,7 +30,7 @@ WEBAPP_URL   = os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_U
 # Changes every deploy (Render sets RENDER_GIT_COMMIT automatically) so the
 # webapp can detect a new release and force-reload instead of running stale
 # cached JS. Falls back to process start time for non-Render environments.
-APP_VERSION = "1794000012"
+APP_VERSION = "1794000013"
 
 api = FastAPI()
 
@@ -2824,11 +2824,12 @@ class GiftAllBody(BaseModel):
     image_b64: str = ""
     gift_type: str = "days"  # "days" (searches = number of days) | "monthly" (30 days)
     plan_id: int | None = None
+    notify_only: bool = False  # send the personal totals message without granting again
 
 
 @api.post("/api/admin/gift-all")
 async def admin_gift_all(body: GiftAllBody, _: dict = Depends(_require_admin)):
-    import datetime
+    import datetime, math
     from src.db import execute
     msg = body.message.strip()[:500]
 
@@ -2836,37 +2837,58 @@ async def admin_gift_all(body: GiftAllBody, _: dict = Depends(_require_admin)):
     days = 30 if body.gift_type == "monthly" else int(body.searches)
     if days < 1:
         raise HTTPException(status_code=400, detail="days must be >= 1")
-    plan_id = body.plan_id or await default_plan_id()
-    # One statement for everyone: a live plan is extended, a permanent one is left alone, free users start a plan.
     now = datetime.datetime.now()
-    await execute(
-        "UPDATE users SET "
-        "quota_expires = CASE "
-        "  WHEN searches_quota = -1 AND quota_expires IS NULL THEN NULL "
-        "  WHEN searches_quota = -1 AND quota_expires > ? THEN strftime('%Y-%m-%dT%H:%M:%S', quota_expires, ?) "
-        "  ELSE ? END, "
-        "plan_id = CASE WHEN searches_quota = -1 AND quota_expires IS NULL THEN plan_id ELSE COALESCE(?, plan_id) END, "
-        "searches_quota = -1 "
-        "WHERE blocked = 0",
-        [now.isoformat(), f"+{days} days", (now + datetime.timedelta(days=days)).isoformat(), plan_id],
-    )
-    grp = await execute("SELECT id FROM user_groups WHERE name='מנויים' LIMIT 1")
-    if grp.rows:
+    if not body.notify_only:
+        plan_id = body.plan_id or await default_plan_id()
+        # One statement for everyone: a live plan is extended, a permanent one is left alone, free users start a plan.
         await execute(
-            "INSERT OR IGNORE INTO user_group_members (group_id, user_id) SELECT ?, user_id FROM users WHERE blocked = 0",
-            [grp.rows[0][0]],
+            "UPDATE users SET "
+            "quota_expires = CASE "
+            "  WHEN searches_quota = -1 AND quota_expires IS NULL THEN NULL "
+            "  WHEN searches_quota = -1 AND quota_expires > ? THEN strftime('%Y-%m-%dT%H:%M:%S', quota_expires, ?) "
+            "  ELSE ? END, "
+            "plan_id = CASE WHEN searches_quota = -1 AND quota_expires IS NULL THEN plan_id ELSE COALESCE(?, plan_id) END, "
+            "searches_quota = -1 "
+            "WHERE blocked = 0",
+            [now.isoformat(), f"+{days} days", (now + datetime.timedelta(days=days)).isoformat(), plan_id],
         )
-    gift_text = f"🎁 קיבלת {days} ימי מנוי Premium במתנה!" + (f"\n\n{msg}" if msg else "")
-    log_desc = f"מתנה לכולם: +{days} ימי מנוי. הודעה: {msg[:60]}"
+        grp = await execute("SELECT id FROM user_groups WHERE name='מנויים' LIMIT 1")
+        if grp.rows:
+            await execute(
+                "INSERT OR IGNORE INTO user_group_members (group_id, user_id) SELECT ?, user_id FROM users WHERE blocked = 0",
+                [grp.rows[0][0]],
+            )
 
+    # Personal message per user: days received + their new total and expiry date.
+    rows = await execute(
+        "SELECT user_id, searches_quota, quota_expires FROM users WHERE blocked = 0")
+    texts: dict[int, str] = {}
+    for uid, quota, expires in rows.rows:
+        if quota == -1 and not expires:
+            total_line = "♾️ המנוי שלך קבוע וללא הגבלה — המתנה לא שינתה אותו."
+        elif expires:
+            try:
+                exp_dt = datetime.datetime.fromisoformat(str(expires))
+            except ValueError:
+                exp_dt = None
+            if exp_dt:
+                total_days = max(0, math.ceil((exp_dt - now).total_seconds() / 86400))
+                total_line = (f"📅 סך הכל יש לך עכשיו {total_days} ימי Premium "
+                              f"(עד {exp_dt.strftime('%d/%m/%Y')}), כולל התוספת.")
+            else:
+                total_line = ""
+        else:
+            total_line = ""
+        head = f"🎁 קיבלת {days} ימי מנוי Premium במתנה!"
+        texts[int(uid)] = "\n\n".join(x for x in (head, msg, total_line) if x)
+
+    log_desc = (f"עדכון יתרת מתנה לכולם (+{days} ימים, בלי הענקה נוספת). הודעה: {msg[:60]}"
+                if body.notify_only else
+                f"מתנה לכולם: +{days} ימי מנוי. הודעה: {msg[:60]}")
     notified = 0
     try:
-        if body.image_b64:
-            from src.notifier import notify_broadcast_photo
-            result = await notify_broadcast_photo(gift_text, body.image_b64)
-        else:
-            from src.notifier import notify_broadcast
-            result = await notify_broadcast(gift_text)
+        from src.notifier import notify_broadcast_personalized
+        result = await notify_broadcast_personalized(texts, body.image_b64)
         notified = result.get("sent", 0)
     except Exception:
         pass
@@ -2875,7 +2897,8 @@ async def admin_gift_all(body: GiftAllBody, _: dict = Depends(_require_admin)):
         await _log("grant", log_desc)
     except Exception:
         pass
-    return {"ok": True, "gift_type": body.gift_type, "searches": body.searches, "notified": notified}
+    return {"ok": True, "gift_type": body.gift_type, "searches": body.searches,
+            "notified": notified, "notify_only": body.notify_only}
 
 
 @api.get("/api/admin/activity")
