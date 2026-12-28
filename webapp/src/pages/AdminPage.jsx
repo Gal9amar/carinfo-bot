@@ -28,6 +28,9 @@ import {
   adminUploadLogo,
   adminFetchActivity,
   adminGiftAll,
+  adminFetchUnreachable,
+  adminProbeUnreachable,
+  adminDeleteUnreachable,
   adminMaintenance,
   adminFetchGroups,
   adminCreateGroup,
@@ -5024,6 +5027,7 @@ function SettingsTab() {
         </div>
 
         <MaintenanceTools />
+        <UnreachableUsers />
       </div>
     </div>
   )
@@ -5272,6 +5276,81 @@ function MaintenanceTools() {
         </div>
       )}
       {result && <div role="status" style={{ marginTop: 10, fontSize: 13, fontWeight: 700 }}>{result}</div>}
+    </section>
+  )
+}
+
+function UnreachableUsers() {
+  const [users, setUsers] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  async function load() {
+    try { setUsers((await adminFetchUnreachable()).users || []) } catch { setUsers([]) }
+  }
+  useEffect(() => { load() }, [])
+
+  async function probe() {
+    setBusy(true)
+    try {
+      await adminProbeUnreachable()
+      window.Telegram?.WebApp?.showAlert('🔍 הבדיקה רצה ברקע (בלי לשלוח הודעות). רענן בעוד כדקה.')
+    } catch { window.Telegram?.WebApp?.showAlert('שגיאה') }
+    setBusy(false)
+  }
+
+  function deleteAll() {
+    if (!users?.length) return
+    window.Telegram?.WebApp?.showConfirm(
+      `למחוק לצמיתות ${users.length} משתמשים לא נגישים וכל הנתונים שלהם?`,
+      async ok => {
+        if (!ok) return
+        setBusy(true)
+        try {
+          const res = await adminDeleteUnreachable(users.map(u => u.user_id))
+          window.Telegram?.WebApp?.showAlert(`🗑 נמחקו ${res.deleted} משתמשים`)
+          await load()
+        } catch { window.Telegram?.WebApp?.showAlert('שגיאה') }
+        setBusy(false)
+      })
+  }
+
+  return (
+    <section className="card" style={{ padding: 20, borderLeft: '4px solid #f5a623' }}>
+      <h2 style={{ fontSize: 15, fontWeight: 800, margin: '0 0 4px' }}>🚫 משתמשים לא נגישים</h2>
+      <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.6 }}>
+        מי שחסם את הבוט או מחק את החשבון — כשלונות שליחה בשידורים נרשמים כאן עם הסיבה.
+        הבדיקה שקטה ולא שולחת הודעה לאף אחד.
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <button className="btn btn-outline" style={{ flex: 1, margin: 0, minHeight: 44 }} disabled={busy} onClick={probe}>
+          🔍 בדוק נגישות לכולם
+        </button>
+        <button className="btn btn-outline" style={{ flex: 1, margin: 0, minHeight: 44 }} disabled={busy} onClick={load}>
+          ↻ רענן רשימה
+        </button>
+      </div>
+      {users === null ? (
+        <div style={{ fontSize: 13, color: 'var(--hint)' }}>טוען…</div>
+      ) : users.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--hint)' }}>אין משתמשים לא נגישים רשומים. הרץ בדיקת נגישות כדי לוודא.</div>
+      ) : (
+        <>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+            {users.map(u => (
+              <div key={u.user_id} style={{ fontSize: 13, lineHeight: 1.5, borderBottom: '1px solid var(--border, rgba(0,0,0,0.08))', paddingBottom: 6 }}>
+                <b>{u.full_name || 'ללא שם'}</b>{u.username ? ` @${u.username}` : ''} · {u.reason_he}
+                <div style={{ color: 'var(--hint)', fontSize: 12 }}>
+                  נראה לאחרונה: {u.user_last_seen ? String(u.user_last_seen).slice(0, 10) : '—'} · כשלונות: {u.fail_count}
+                  {u.searches_quota === -1 && u.quota_expires ? ` · מנוי עד ${String(u.quota_expires).slice(0, 10)}` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+          <button className="btn btn-danger" style={{ margin: 0, minHeight: 48, width: '100%' }} disabled={busy} onClick={deleteAll}>
+            🗑 מחק את כל {users.length} הלא־נגישים
+          </button>
+        </>
+      )}
     </section>
   )
 }
