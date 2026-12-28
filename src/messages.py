@@ -121,7 +121,7 @@ def welcome(name: str, status_html: str, is_new: bool = False) -> str:
         "🛡️ בטיחות ו-ADAS\n"
         "🔔 ריקולים פתוחים\n"
         "💰 הערכת מחיר שוק\n\n"
-        + quote(f"🔍 {b('איך מתחילים?')}\nפשוט שולחים מספר רכב, למשל: {code('1234567')}")
+        + quote(f"🔍 {b('איך מתחילים?')}\nפשוט שולחים מספר רכב, למשל: {code('1234567')}\nאפשר גם מספר שלדה (VIN) בן 17 תווים.")
         + f"\n\n{status_html}"
     )
 
@@ -169,7 +169,7 @@ def status(name: str, left: int, expires: Optional[str] = None) -> str:
 def help_text(name: str) -> str:
     return (
         f"📖 {_n(name)}, הנה מדריך קצר:\n\n"
-        "שלח לי מספר רכב ← תקבל סיכום מהיר ותפריט לדוח המלא.\n\n"
+        "שלח לי מספר רכב (או מספר שלדה VIN) ← תקבל סיכום מהיר ותפריט לדוח המלא.\n\n"
         f"{b('מה יש בדוח?')}\n"
         "📋 פרטים כלליים · ⚙️ מפרט טכני\n"
         "🔧 גלגלים · 🛋️ ציוד\n"
@@ -411,13 +411,13 @@ def search_steps(name: str) -> list[str]:
 
 
 def ask_plate(name: str) -> str:
-    return f"🔢 {_n(name)}, שלח לי מספר רכב ואני על זה:"
+    return f"🔢 {_n(name)}, שלח לי מספר רכב (או מספר שלדה) ואני על זה:"
 
 
 def invalid_plate(name: str) -> str:
     return (
         f"🤔 {_n(name)}, זה לא נראה לי כמו מספר רכב.\n"
-        f"שלח מספר בן 5–10 ספרות, למשל: {code('1234567')}"
+        f"שלח מספר רישוי בן 5–8 ספרות, למשל: {code('1234567')}, או מספר שלדה (VIN) בן 17 תווים."
     )
 
 
@@ -1103,3 +1103,18 @@ def admin_order_delivered(user_txt: str, user_id: int, label: str, price, ref: s
         f"🆔 הזמנה #{esc(ref)}\n\n"
         f"📦 {b('נשלח:')}\n{esc(content)}"
     )
+
+
+def plate_watch_set(name: str, plate: str, label: str) -> str:
+    car = _car(label, plate)
+    return (
+        f"👀 {_n(name)}, מעכשיו אני עוקב אחרי {car}.\n\n"
+        "אם ישתנה משהו במרשם — בעלות, טסט, קילומטראז', ריקול או סטטוס — "
+        "אשלח לך הודעה כאן. הבדיקה רצה פעם ביום."
+    )
+
+
+def plate_watch_change(name: str, plate: str, label: str, lines: list) -> str:
+    car = _car(label, plate)
+    body = "\n".join(f"• {esc(line)}" for line in lines)
+    return f"👀 {_n(name)}, שינוי ברכב שאתה עוקב אחריו — {car}:\n\n{body}"

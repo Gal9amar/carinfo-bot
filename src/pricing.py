@@ -19,7 +19,13 @@ async def market_for_record(record: dict) -> Optional[dict]:
     year = record.get("shnat_yitzur") or ""
     if not make:
         return None
-    return await get_market_price_cached(make, model, year)
+    market = await get_market_price_cached(make, model, year)
+    if market:
+        from src.price_history import get_trend
+        trend = await get_trend(make, model, year)
+        if trend:
+            market = {**market, "_trend": trend}
+    return market
 
 
 def market_median(market: Optional[dict]) -> Optional[int]:

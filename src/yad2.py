@@ -246,6 +246,9 @@ async def get_market_price_cached(make: str, model: str, year: int | str) -> dic
     )
     if result:
         cache.set(key, result)
+        # Organic price-history snapshot (one per day per make/model/year; best-effort).
+        from src.price_history import record_snapshot
+        await record_snapshot(make, model, year, result)
     return result
 
 

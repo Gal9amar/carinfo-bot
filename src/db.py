@@ -422,7 +422,10 @@ async def _init_modules() -> None:
     from src.banners import init_banners
     from src.levi import init_levi
     from src.crypto_pay import init_crypto
-    await asyncio.gather(init_packages(), init_admin_grants(), init_products(), init_banners(), init_levi(), init_crypto())
+    from src.plate_watch import init_plate_watch
+    from src.price_history import init_price_history
+    await asyncio.gather(init_packages(), init_admin_grants(), init_products(), init_banners(),
+                         init_levi(), init_crypto(), init_plate_watch(), init_price_history())
 
 
 async def get_vehicle_note(user_id: int, plate: str) -> str:
