@@ -708,9 +708,9 @@ export async function adminMaintenance(action, confirm) {
 }
 
 // Gift searches to all users
-export async function adminGiftAll(searches, message, image_b64 = '', gift_type = 'days', plan_id = null) {
+export async function adminGiftAll(searches, message, image_b64 = '', gift_type = 'days', plan_id = null, notify_only = false) {
   const r = await fetch(`${BASE}/api/admin/gift-all`, {
-    method: 'POST', headers: headers(), body: JSON.stringify({ searches, message, image_b64, gift_type, plan_id }),
+    method: 'POST', headers: headers(), body: JSON.stringify({ searches, message, image_b64, gift_type, plan_id, notify_only }),
   })
   if (!r.ok) throw new Error('Failed')
   return r.json()
