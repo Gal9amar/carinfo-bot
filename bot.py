@@ -2176,7 +2176,13 @@ async def handle_plate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         plate = resolved
 
     if not PLATE_RE.match(plate) or len(plate) < 5:
-        await update.message.reply_text(M.invalid_plate(name), parse_mode=HTML)
+        compact = re.sub(r"[^A-Za-z0-9]", "", raw)
+        if any(c.isalpha() for c in compact) and len(compact) >= 10:
+            await update.message.reply_text(M.invalid_vin_length(name, len(compact)), parse_mode=HTML)
+        elif compact.isdigit() and len(compact) > 8:
+            await update.message.reply_text(M.plate_too_long(name, len(compact)), parse_mode=HTML)
+        else:
+            await update.message.reply_text(M.invalid_plate(name), parse_mode=HTML)
         return
 
     first = context.user_data.pop("compare_first", None)
