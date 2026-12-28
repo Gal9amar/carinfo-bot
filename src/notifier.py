@@ -110,6 +110,20 @@ async def notify_broadcast_photo(message: str, image_b64: str) -> dict:
         return {"ok": False, "sent": 0, "failed": 0}
     return await _broadcast_photo_fn(message, image_b64)
 
+_personalized_broadcast_fn: Optional[Callable[..., Awaitable[Any]]] = None
+
+
+def register_personalized_broadcast_notifier(fn: Callable[..., Awaitable[Any]]) -> None:
+    global _personalized_broadcast_fn
+    _personalized_broadcast_fn = fn
+
+
+async def notify_broadcast_personalized(texts: dict, image_b64: str = "") -> dict:
+    """Send each user their own text ({user_id: message}); optional shared photo."""
+    if _personalized_broadcast_fn is None:
+        return {"ok": False, "sent": 0, "failed": 0}
+    return await _personalized_broadcast_fn(texts, image_b64)
+
 
 _notify_admin_order_fn = None
 
