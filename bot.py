@@ -197,7 +197,7 @@ def build_result_keyboard(
         row2 = [InlineKeyboardButton("🔔 תזכורת טסט", callback_data=f"rem|add|{plate}")]
         row2.append(InlineKeyboardButton("⚖️ השוואה", callback_data=f"cmp|start|{plate}"))   # open to everyone
         rows.append(row2)
-        rows.append([InlineKeyboardButton("👀 עקוב אחרי הרכב הזה", callback_data=f"pwatch|add|{plate}")])
+        rows.append([InlineKeyboardButton("👀 עקוב אחרי הרכב הזה", callback_data=f"pwatch|info|{plate}")])
         row3 = []
         if "yad2_watch" in features:
             row3.append(InlineKeyboardButton("👀 מעקב מודעות", web_app=WebAppInfo(url=f"{webapp_url}/?page=watches")))
@@ -2468,11 +2468,37 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
 
 
 async def handle_plate_watch_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """pwatch|add|PLATE -> follow this vehicle (Premium); pwatch|stop|ID -> stop."""
+    """pwatch|info|PLATE -> explain + confirm/cancel; pwatch|add|PLATE -> follow
+    (Premium); pwatch|cancel -> dismiss; pwatch|stop|ID -> stop."""
     query = update.callback_query
     user = query.from_user
     name = _first_name(user)
     parts = query.data.split("|")
+    if parts[1] == "cancel":
+        await query.answer("בוטל")
+        try:
+            await query.message.delete()
+        except Exception:
+            await query.edit_message_reply_markup(reply_markup=None)
+        return
+    if parts[1] == "info":
+        plate = parts[2]
+        await query.answer()
+        from src.features import feature_open
+        if await feature_open(user.id, "yad2_watch"):
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ אישור מעקב", callback_data=f"pwatch|add|{plate}"),
+                InlineKeyboardButton("❌ ביטול", callback_data="pwatch|cancel"),
+            ]])
+        else:
+            keyboard = InlineKeyboardMarkup(
+                _payment_keyboard(user.id == ADMIN_ID).inline_keyboard
+                + [[InlineKeyboardButton("❌ ביטול", callback_data="pwatch|cancel")]]
+            )
+        await query.message.reply_text(
+            M.plate_watch_info(name, plate), parse_mode=HTML, reply_markup=keyboard,
+        )
+        return
     if parts[1] == "stop":
         ok = await _pw.stop_watch(int(parts[2]), user.id)
         await query.answer("🔕 הופסק" if ok else "לא נמצא")
@@ -2507,11 +2533,15 @@ async def handle_plate_watch_callback(update: Update, context: ContextTypes.DEFA
         await query.message.reply_text(M.lookup_error(name), parse_mode=HTML)
         return
     watch = await _pw.add_watch(user.id, plate, record)
-    await query.message.reply_text(
-        M.plate_watch_set(name, plate, watch["label"]),
-        parse_mode=HTML,
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔕 הפסק מעקב", callback_data=f"pwatch|stop|{watch['id']}")]]),
-    )
+    stop_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔕 הפסק מעקב", callback_data=f"pwatch|stop|{watch['id']}")]])
+    try:
+        await query.edit_message_text(
+            M.plate_watch_set(name, plate, watch["label"]), parse_mode=HTML, reply_markup=stop_kb,
+        )
+    except Exception:
+        await query.message.reply_text(
+            M.plate_watch_set(name, plate, watch["label"]), parse_mode=HTML, reply_markup=stop_kb,
+        )
 
 
 async def handle_compare_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
