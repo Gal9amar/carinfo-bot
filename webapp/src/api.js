@@ -716,6 +716,25 @@ export async function adminGiftAll(searches, message, image_b64 = '', gift_type 
   return r.json()
 }
 
+// Unreachable users (blocked the bot / deleted account)
+export async function adminFetchUnreachable() {
+  const r = await fetch(`${BASE}/api/admin/unreachable`, { headers: headers() })
+  if (!r.ok) throw new Error('Failed')
+  return r.json()
+}
+export async function adminProbeUnreachable() {
+  const r = await fetch(`${BASE}/api/admin/unreachable/probe`, { method: 'POST', headers: headers(), body: '{}' })
+  if (!r.ok) throw new Error('Failed')
+  return r.json()
+}
+export async function adminDeleteUnreachable(user_ids) {
+  const r = await fetch(`${BASE}/api/admin/unreachable/delete`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ user_ids, confirm: 'DELETE' }),
+  })
+  if (!r.ok) throw new Error('Failed')
+  return r.json()
+}
+
 // Activity log
 export async function adminFetchActivity(limit = 100) {
   const r = await fetch(`${BASE}/api/admin/activity?limit=${limit}`, { headers: headers() })
