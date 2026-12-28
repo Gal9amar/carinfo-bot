@@ -915,6 +915,26 @@ export async function toggleUserWatch(id) {
   return r.json()
 }
 
+// Plate watches (follow one vehicle)
+export async function fetchPlateWatches() {
+  const r = await fetch(`${BASE}/api/user/plate-watches`, { headers: headers() })
+  if (r.status === 403) throw new Error('FORBIDDEN')
+  if (!r.ok) throw new Error('Failed')
+  return r.json()
+}
+export async function createPlateWatch(plate) {
+  const r = await fetch(`${BASE}/api/user/plate-watches`, {
+    method: 'POST', headers: headers(), body: JSON.stringify({ plate: String(plate) }),
+  })
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail || 'Failed') }
+  return r.json()
+}
+export async function deletePlateWatch(id) {
+  const r = await fetch(`${BASE}/api/user/plate-watches/${id}`, { method: 'DELETE', headers: headers() })
+  if (!r.ok) throw new Error('Failed')
+  return r.json()
+}
+
 // Yad2 Watches (admin)
 export async function adminFetchWatches() {
   const r = await fetch(`${BASE}/api/admin/watches`, { headers: headers() })
