@@ -30,7 +30,7 @@ WEBAPP_URL   = os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_U
 # Changes every deploy (Render sets RENDER_GIT_COMMIT automatically) so the
 # webapp can detect a new release and force-reload instead of running stale
 # cached JS. Falls back to process start time for non-Render environments.
-APP_VERSION = "1794000009"
+APP_VERSION = "1794000010"
 
 api = FastAPI()
 
@@ -54,10 +54,13 @@ class _MiniAppMirrorMiddleware:
         if scope["type"] != "http" or not scope["path"].startswith("/api/") or scope["path"].startswith("/api/admin"):
             return await self.app(scope, receive, send)
         status = {"code": 0}
+        body = bytearray()
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 status["code"] = message["status"]
+            elif message["type"] == "http.response.body" and status["code"] >= 400 and len(body) < 4096:
+                body.extend(message.get("body") or b"")   # error detail only, for the mirror text
             await send(message)
 
         try:
@@ -69,7 +72,13 @@ class _MiniAppMirrorMiddleware:
                     init = next((v.decode("latin-1") for k, v in scope["headers"] if k == b"x-init-data"), "")
                     user = _validate_init_data(init) if init else None
                     if user:
-                        await mirror.record_miniapp(user, scope["method"], scope["path"], status["code"])
+                        detail = ""
+                        if body:
+                            try:
+                                detail = str(json.loads(bytes(body)).get("detail") or "")
+                            except Exception:
+                                detail = ""
+                        await mirror.record_miniapp(user, scope["method"], scope["path"], status["code"], detail)
             except Exception:
                 pass
 
