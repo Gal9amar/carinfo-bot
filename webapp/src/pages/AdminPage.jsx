@@ -2909,6 +2909,34 @@ function GiftAllSection({ onDone }) {
       >
         {sending ? '⏳ מעבד...' : giftType === 'monthly' ? '🎁 הענק 30 ימי מנוי לכולם' : `🎁 הענק ${searches || ''} ימי מנוי לכולם`}
       </button>
+      <button
+        type="button"
+        className="btn btn-secondary"
+        disabled={sending || (giftType === 'days' && (!searches || searches < 1))}
+        onClick={() => {
+          const days = giftType === 'monthly' ? 30 : searches
+          window.Telegram?.WebApp?.showConfirm(
+            `לשלוח לכולם עדכון אישי על ${days} הימים שנוספו והיתרה הכוללת שלהם, בלי להעניק ימים נוספים?`,
+            async ok => {
+              if (!ok) return
+              setSending(true)
+              try {
+                const res = await adminGiftAll(searches, message.trim(), imageb64, giftType, planId, true)
+                window.Telegram?.WebApp?.showAlert(`📤 עדכון היתרה נשלח ל-${res.notified || 0} משתמשים`)
+                setMessage('')
+                setImageb64('')
+                onDone()
+              } catch { window.Telegram?.WebApp?.showAlert('שגיאה') }
+              setSending(false)
+            })
+        }}
+        style={{ marginTop: 10, fontSize: 13 }}
+      >
+        📅 שלח עדכון יתרה בלבד (בלי הענקה נוספת)
+      </button>
+      <div style={{ fontSize: 12, color: 'var(--hint)', marginTop: 8, lineHeight: 1.5 }}>
+        כל הודעת מתנה כוללת מעכשיו גם את היתרה האישית: כמה ימים נוספו, כמה יש בסך הכל ועד איזה תאריך.
+      </div>
     </div>
   )
 }
