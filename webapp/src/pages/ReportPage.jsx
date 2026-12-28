@@ -475,7 +475,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
       })
       .catch(e => {
         if (cancelled) return
-        const known = ['QUOTA_EXCEEDED', 'NOT_FOUND', 'NETWORK_ERROR', 'SERVER_ERROR', 'MAINTENANCE']
+        const known = ['QUOTA_EXCEEDED', 'CONSENT_REQUIRED', 'NOT_FOUND', 'NETWORK_ERROR', 'SERVER_ERROR', 'MAINTENANCE']
         setError(known.includes(e.message) ? e.message : 'SERVER_ERROR')
       })
     fetchNote(plate).then(n => { if (!cancelled) { setNote(n || ''); setNoteDirty(false) } }).catch(() => {})
@@ -486,6 +486,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
     const ERROR_INFO = {
       NO_PLATE:       { icon: '❓', text: 'לא צוין מספר רכב', retry: false },
       QUOTA_EXCEEDED: { icon: '🔒', text: 'לא ניתן לבצע חיפוש כרגע', retry: false },
+      CONSENT_REQUIRED: { icon: '👋', text: 'כדי לחפש יש לאשר את תנאי השימוש. סגור ופתח מחדש את המיני-אפ, או שלח /start לבוט', retry: true },
       NOT_FOUND:      { icon: '🔍', text: 'לא נמצא רכב עם מספר הרישוי הזה. ודא שהמספר הוקלד נכון', retry: false },
       NETWORK_ERROR:  { icon: '📡', text: 'בעיית חיבור לאינטרנט. בדוק את החיבור ונסה שוב', retry: true },
       MAINTENANCE:    { icon: '🔧', text: 'השירות בתחזוקה כרגע — נחזור בקרוב', retry: true },
@@ -502,10 +503,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
           <h1 style={{ fontSize: 16, fontWeight: 700 }}>{info.text}</h1>
         </div>
         <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-          {error === 'QUOTA_EXCEEDED' && onNavigate && (
-            <button className="btn" style={{ flex: 1, marginTop: 0 }}
-              onClick={() => onNavigate('packages')}>לחבילות</button>
-          )}
+
           {info.retry && (
             <button className="btn" style={{ flex: 1, marginTop: 0 }}
               onClick={() => setRetryToken(t => t + 1)}>🔄 נסה שוב</button>
