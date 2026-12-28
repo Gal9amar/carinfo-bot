@@ -1,7 +1,13 @@
 """
-Turso (libsql) database layer.
+Turso database layer.
 All tables are created on first run via init_db().
-Uses libsql-experimental (libsql package).
+
+Transport: Turso HTTP pipeline (POST /v2/pipeline) via httpx when a remote
+Turso URL + token are configured — true async, no GIL held across the
+round-trip, and execute_batch() sends many statements in one request.
+libsql-experimental remains the fallback (local file DBs, tests, and any
+HTTP transport failure), so callers keep the same execute() interface.
+Set DB_TRANSPORT=libsql to force the old path.
 """
 
 import os
@@ -44,6 +50,123 @@ class _Result:
     def __init__(self, rows, columns):
         self.rows    = rows
         self.columns = [type("Col", (), {"name": c})() for c in columns]
+
+
+# ── Turso HTTP pipeline transport ──────────────────────────────────────────
+
+import base64 as _base64
+import logging as _logging
+
+_log = _logging.getLogger(__name__)
+
+
+def _http_base() -> str:
+    """https:// base for the pipeline API, or '' when HTTP transport is off."""
+    if os.environ.get("DB_TRANSPORT", "").lower() == "libsql":
+        return ""
+    url = (_URL or "").strip()
+    if not url or not _TOKEN:
+        return ""
+    if url.startswith("libsql://"):
+        url = "https://" + url[len("libsql://"):]
+    elif url.startswith("wss://"):
+        url = "https://" + url[len("wss://"):]
+    if not url.startswith("https://"):
+        return ""
+    return url.rstrip("/")
+
+
+_HTTP_BASE = _http_base()
+_http_client = None
+
+
+def _get_http_client():
+    global _http_client
+    if _http_client is None:
+        import httpx
+        _http_client = httpx.AsyncClient(
+            base_url=_HTTP_BASE,
+            headers={"Authorization": f"Bearer {_TOKEN}"},
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _http_client
+
+
+def _encode_value(v) -> dict:
+    if v is None:
+        return {"type": "null"}
+    if isinstance(v, bool):
+        return {"type": "integer", "value": str(int(v))}
+    if isinstance(v, int):
+        return {"type": "integer", "value": str(v)}
+    if isinstance(v, float):
+        return {"type": "float", "value": v}
+    if isinstance(v, (bytes, bytearray)):
+        return {"type": "blob", "base64": _base64.b64encode(bytes(v)).decode()}
+    return {"type": "text", "value": str(v)}
+
+
+def _decode_value(v: dict):
+    t = v.get("type")
+    if t == "null":
+        return None
+    if t == "integer":
+        return int(v["value"])
+    if t == "float":
+        return float(v["value"])
+    if t == "blob":
+        return _base64.b64decode(v.get("base64", ""))
+    return v.get("value")
+
+
+class _TransportError(Exception):
+    """HTTP transport failed (network/5xx/auth): caller may fall back to libsql."""
+
+
+async def _pipeline(statements: list[tuple[str, tuple]]) -> list[_Result]:
+    """Run statements in ONE HTTP request. Raises _TransportError for transport
+    failures and RuntimeError (with the server message) for SQL errors."""
+    requests = [
+        {"type": "execute",
+         "stmt": {"sql": sql, "args": [_encode_value(a) for a in args]}}
+        for sql, args in statements
+    ]
+    requests.append({"type": "close"})
+    try:
+        resp = await _get_http_client().post("/v2/pipeline", json={"requests": requests})
+    except Exception as e:
+        raise _TransportError(f"{type(e).__name__}: {e}") from e
+    if resp.status_code != 200:
+        raise _TransportError(f"HTTP {resp.status_code}")
+    try:
+        payload = resp.json()
+        results = payload["results"]
+    except Exception as e:
+        raise _TransportError(f"bad pipeline response: {e}") from e
+    out: list[_Result] = []
+    for item in results[:len(statements)]:
+        if item.get("type") == "error":
+            err = item.get("error") or {}
+            raise RuntimeError(err.get("message") or "SQL error")
+        result = (item.get("response") or {}).get("result") or {}
+        cols = [c.get("name", "") for c in result.get("cols", [])]
+        rows = [tuple(_decode_value(v) for v in row) for row in result.get("rows", [])]
+        out.append(_Result(rows, cols))
+    if len(out) != len(statements):
+        raise _TransportError("pipeline returned fewer results than statements")
+    return out
+
+
+async def execute_batch(statements: list[tuple[str, list | tuple]]) -> list[_Result]:
+    """Many statements, one round-trip (HTTP pipeline; sequential libsql fallback)."""
+    norm = [(sql, tuple(args or ())) for sql, args in statements]
+    if _HTTP_BASE:
+        try:
+            return await _pipeline(norm)
+        except _TransportError as e:
+            _log.warning("Turso HTTP batch failed (%s); falling back to libsql", e)
+    return [await execute(sql, list(args)) for sql, args in norm]
 
 
 def _schema_signature() -> str:
@@ -534,9 +657,24 @@ async def next_counter(key: str) -> int:
 
 
 async def execute(sql: str, args: list | None = None) -> _Result:
-    """Execute on a worker thread with automatic reconnect on 502/connection errors."""
-    loop = asyncio.get_running_loop()
+    """Execute via Turso HTTP pipeline when configured; libsql worker-thread
+    fallback (local DBs, DB_TRANSPORT=libsql, or HTTP transport failure)."""
     params = tuple(args) if args else ()
+    if _HTTP_BASE:
+        for attempt in range(3):
+            try:
+                return (await _pipeline([(sql, params)]))[0]
+            except _TransportError as e:
+                if attempt < 2:
+                    await asyncio.sleep(0.5 * (attempt + 1))
+                    continue
+                _log.warning("Turso HTTP failed (%s); falling back to libsql", e)
+            except RuntimeError as e:
+                if "locked" in str(e).lower() and attempt < 2:
+                    await asyncio.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
+    loop = asyncio.get_running_loop()
     for attempt in range(5):
         try:
             return await loop.run_in_executor(_executor, _run, sql, params)
