@@ -547,8 +547,9 @@ async def _init_modules() -> None:
     from src.crypto_pay import init_crypto
     from src.plate_watch import init_plate_watch
     from src.price_history import init_price_history
+    from src.unreachable import init_unreachable
     await asyncio.gather(init_packages(), init_admin_grants(), init_products(), init_banners(),
-                         init_levi(), init_crypto(), init_plate_watch(), init_price_history())
+                         init_levi(), init_crypto(), init_plate_watch(), init_price_history(), init_unreachable())
 
 
 async def get_vehicle_note(user_id: int, plate: str) -> str:

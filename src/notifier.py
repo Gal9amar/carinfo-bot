@@ -207,3 +207,19 @@ async def notify_admin_text(text: str) -> None:
     """Plain operational alert to the admin (no template)."""
     if _notify_admin_text_fn:
         await _notify_admin_text_fn(text)
+
+
+_probe_unreachable_fn: Optional[Callable[..., Awaitable[Any]]] = None
+
+
+def register_probe_unreachable_notifier(fn: Callable[..., Awaitable[Any]]) -> None:
+    global _probe_unreachable_fn
+    _probe_unreachable_fn = fn
+
+
+async def probe_unreachable() -> dict:
+    """Quietly check every user (sendChatAction, no message delivered) and
+    record who Telegram says is unreachable. Runs in the bot process."""
+    if _probe_unreachable_fn is None:
+        return {"ok": False, "checked": 0, "unreachable": 0}
+    return await _probe_unreachable_fn()
