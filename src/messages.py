@@ -411,7 +411,23 @@ def search_steps(name: str) -> list[str]:
 
 
 def ask_plate(name: str) -> str:
-    return f"🔢 {_n(name)}, שלח לי מספר רכב (או מספר שלדה) ואני על זה:"
+    return (f"🔢 {_n(name)}, שלח לי מספר רישוי (5–8 ספרות) או מספר שלדה VIN "
+            f"(17 תווים) ואני על זה:")
+
+
+def invalid_vin_length(name: str, got: int) -> str:
+    return (
+        f"🤔 {_n(name)}, זה נראה כמו מספר שלדה אבל האורך לא מתאים.\n"
+        f"מספר שלדה (VIN) הוא בדיוק 17 תווים — שלחת {got}. בדוק ברישיון ושלח שוב, "
+        f"או שלח מספר רישוי בן 5–8 ספרות."
+    )
+
+
+def plate_too_long(name: str, got: int) -> str:
+    return (
+        f"🤔 {_n(name)}, מספר רישוי הוא עד 8 ספרות — שלחת {got}.\n"
+        f"אם זה מספר שלדה (VIN), הוא בן 17 תווים כולל אותיות. שלח שוב ונתחיל."
+    )
 
 
 def invalid_plate(name: str) -> str:
