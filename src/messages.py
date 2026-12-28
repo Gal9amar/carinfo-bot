@@ -1105,6 +1105,19 @@ def admin_order_delivered(user_txt: str, user_id: int, label: str, price, ref: s
     )
 
 
+def plate_watch_info(name: str, plate: str) -> str:
+    return (
+        f"👀 {_n(name)}, מעקב אחרי הרכב {esc(str(plate))}\n\n"
+        "מה זה עושה? פעם ביום אני בודק את הרכב במרשם משרד התחבורה, "
+        "ואם משהו השתנה — בעלות, טסט, קילומטראז' (כולל ירידה חשודה), צבע, "
+        "ריקול, סטטוס לא פעיל/גרוטאה, יבוא אישי או תג נכה — "
+        "אשלח לך הודעה כאן עם מה שהשתנה.\n\n"
+        "אפשר לעקוב אחרי עד 10 רכבים, ולהפסיק בכל רגע מההודעה או ממסך המעקבים. "
+        "המעקב הוא חלק מהמנוי (Premium).\n\n"
+        "להפעיל מעקב אחרי הרכב הזה?"
+    )
+
+
 def plate_watch_set(name: str, plate: str, label: str) -> str:
     car = _car(label, plate)
     return (
