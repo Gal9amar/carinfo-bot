@@ -165,3 +165,20 @@ class ErrorAlertsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MirrorRefusalReasonTests(unittest.TestCase):
+    def test_consent_vs_blocked(self):
+        from src.mirror import describe_api_call
+        self.assertEqual(
+            describe_api_call("GET", "/api/vehicle/76909002", 403, "consent_required"),
+            "🔒 חיפוש לוחית 76909002 נדחה — לא אישר תנאי שימוש")
+        self.assertEqual(
+            describe_api_call("GET", "/api/vehicle/76909002", 403, "quota_exceeded"),
+            "🔒 חיפוש לוחית 76909002 נדחה — משתמש חסום")
+        self.assertEqual(
+            describe_api_call("GET", "/api/vehicle/76909002", 403),
+            "🔒 חיפוש לוחית 76909002 נדחה")
+        self.assertEqual(
+            describe_api_call("GET", "/api/vehicle/76909002", 200, "consent_required"),
+            "🔍 חיפש לוחית 76909002")
