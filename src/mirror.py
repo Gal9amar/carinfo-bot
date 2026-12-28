@@ -129,8 +129,8 @@ def parse_topic_link(text: str) -> tuple[int, int | None] | None:
 _PLATE = r"(?P<p>[\w\-]{4,12})"
 # (method, path regex, {status: text}) — only meaningful user actions, not page views
 _MINIAPP_RULES: list[tuple[str, str, dict[int, str]]] = [
-    ("GET", rf"^/api/vehicle/{_PLATE}$", {200: "🔍 חיפש לוחית {p}", 403: "🔒 חיפוש לוחית {p} נדחה (מכסה או חסימה)", 404: "❓ חיפש לוחית {p} — לא נמצא"}),
-    ("GET", r"^/api/vehicle/(?P<p>[\w\-]{4,12})/compare/[\w\-]{4,12}$", {200: "⚖️ השווה רכב ללוחית {p}", 403: "🔒 השוואה ללוחית {p} נדחתה (מכסה)"}),
+    ("GET", rf"^/api/vehicle/{_PLATE}$", {200: "🔍 חיפש לוחית {p}", 403: "🔒 חיפוש לוחית {p} נדחה", 404: "❓ חיפש לוחית {p} — לא נמצא"}),
+    ("GET", r"^/api/vehicle/(?P<p>[\w\-]{4,12})/compare/[\w\-]{4,12}$", {200: "⚖️ השווה רכב ללוחית {p}", 403: "🔒 השוואה ללוחית {p} נדחתה"}),
     ("GET", rf"^/api/vehicle/{_PLATE}/pdf$", {200: "📄 הוריד דוח PDF ללוחית {p}"}),
     ("GET", rf"^/api/vehicle/{_PLATE}/market-price$", {200: "💰 בדק מחיר שוק ללוחית {p}"}),
     ("POST", r"^/api/notes/(?P<p>[\w\-]{4,12})$", {200: "📝 שמר הערה ללוחית {p}"}),
@@ -159,13 +159,26 @@ _MINIAPP_RULES: list[tuple[str, str, dict[int, str]]] = [
 _MINIAPP_RULES_RE = [(m, re.compile(rx), out) for m, rx, out in _MINIAPP_RULES]
 
 
-def describe_api_call(method: str, path: str, status: int) -> str | None:
+# Why a lookup was refused, from the API error detail. There is no search quota any more:
+# quota_exceeded is only returned for a blocked user, consent_required/start_required for a
+# user who has not approved the terms (or never /start-ed the bot).
+_REFUSAL_REASONS = {
+    "consent_required": "לא אישר תנאי שימוש",
+    "start_required": "טרם הפעיל את הבוט",
+    "quota_exceeded": "משתמש חסום",
+    "blocked": "משתמש חסום",
+}
+
+
+def describe_api_call(method: str, path: str, status: int, detail: str = "") -> str | None:
     """Hebrew description of a Mini App API call worth showing, or None (page views, admin, errors)."""
     for m, rx, outcomes in _MINIAPP_RULES_RE:
         if m == method:
             match = rx.match(path)
             if match and status in outcomes:
-                return outcomes[status].format(**match.groupdict())
+                text = outcomes[status].format(**match.groupdict())
+                reason = _REFUSAL_REASONS.get(detail) if status == 403 else None
+                return f"{text} — {reason}" if reason else text
     return None
 
 
@@ -178,7 +191,7 @@ async def miniapp_active() -> bool:
         return False
 
 
-async def record_miniapp(user: dict, method: str, path: str, status: int) -> None:
+async def record_miniapp(user: dict, method: str, path: str, status: int, detail: str = "") -> None:
     """Called by the ASGI middleware in api.py for authenticated /api/ requests. Never raises."""
     try:
         uid = user.get("id")
@@ -193,7 +206,7 @@ async def record_miniapp(user: dict, method: str, path: str, status: int) -> Non
             _app_open[uid] = time.time()
             text = "📱 פתח את המיני-אפ"
         else:
-            text = describe_api_call(method, path, status)
+            text = describe_api_call(method, path, status, detail)
         if not text:
             return
         name = " ".join(p for p in (user.get("first_name"), user.get("last_name")) if p) or str(uid)
