@@ -421,7 +421,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
   const [noteSaved, setNoteSaved] = useState(false)
   const [noteDirty, setNoteDirty] = useState(false)
   const [noteSaving, setNoteSaving] = useState(false)
-  const [watchState, setWatchState] = useState('idle') // idle | loading | done | error | exists
+  const [watchState, setWatchState] = useState('idle') // idle | confirm | loading | done | error | exists
   const [plateWatchState, setPlateWatchState] = useState('idle') // idle | loading | done | error | exists
   const [garageEntry, setGarageEntry] = useState(undefined) // undefined=loading, null=none, obj=owned
   const [buying, setBuying] = useState(false)
@@ -823,22 +823,52 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
           <div role="alert" style={{ textAlign: 'center', color: '#c53030', fontSize: 13, padding: '4px 0' }}>
             ❌ שגיאה בהוספת המעקב. ייתכן שהגעת למגבלת המעקבים.
           </div>
+        ) : plateWatchState === 'confirm' || plateWatchState === 'loading' ? (
+          <div>
+            <div style={{ fontSize: 13, lineHeight: 1.55, marginBottom: 10 }}>
+              פעם ביום נבדוק את הרכב במרשם משרד התחבורה. אם משהו ישתנה — בעלות, טסט,
+              ק״מ (כולל ירידה חשודה), צבע, ריקול, סטטוס לא פעיל/גרוטאה, יבוא אישי או תג נכה —
+              תקבל הודעה בטלגרם עם מה שהשתנה. אפשר לעקוב אחרי עד 10 רכבים ולהפסיק בכל רגע
+              ממסך המעקבים. המעקב הוא חלק מהמנוי (Premium).
+              <div style={{ fontWeight: 700, marginTop: 6 }}>להפעיל מעקב אחרי הרכב הזה?</div>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                onClick={async () => {
+                  setPlateWatchState('loading')
+                  try { await createPlateWatch(plateNum); setPlateWatchState('done') }
+                  catch { setPlateWatchState('error') }
+                }}
+                disabled={plateWatchState === 'loading'}
+                style={{
+                  flex: 1, padding: '9px 0',
+                  background: plateWatchState === 'loading' ? 'rgba(0,0,0,0.12)' : '#0066d6',
+                  color: plateWatchState === 'loading' ? 'var(--hint)' : '#fff',
+                  borderRadius: 10, fontSize: 13, fontWeight: 700,
+                  border: 'none', cursor: plateWatchState === 'loading' ? 'not-allowed' : 'pointer',
+                }}
+              >{plateWatchState === 'loading' ? '⏳ מוסיף מעקב...' : '✅ אישור מעקב'}</button>
+              <button
+                onClick={() => setPlateWatchState('idle')}
+                disabled={plateWatchState === 'loading'}
+                style={{
+                  flex: 1, padding: '9px 0', background: 'rgba(0,0,0,0.06)',
+                  color: 'var(--text)', borderRadius: 10, fontSize: 13, fontWeight: 700,
+                  border: 'none', cursor: plateWatchState === 'loading' ? 'not-allowed' : 'pointer',
+                }}
+              >❌ ביטול</button>
+            </div>
+          </div>
         ) : (
           <button
-            onClick={async () => {
-              setPlateWatchState('loading')
-              try { await createPlateWatch(plateNum); setPlateWatchState('done') }
-              catch { setPlateWatchState('error') }
-            }}
-            disabled={plateWatchState === 'loading'}
+            onClick={() => setPlateWatchState('confirm')}
             style={{
               display: 'block', width: '100%', padding: '9px 0',
-              background: plateWatchState === 'loading' ? 'rgba(0,0,0,0.12)' : '#0066d6',
-              color: plateWatchState === 'loading' ? 'var(--hint)' : '#fff',
+              background: '#0066d6', color: '#fff',
               borderRadius: 10, fontSize: 13, fontWeight: 700,
-              border: 'none', cursor: plateWatchState === 'loading' ? 'not-allowed' : 'pointer',
+              border: 'none', cursor: 'pointer',
             }}
-          >{plateWatchState === 'loading' ? '⏳ מוסיף מעקב...' : '👀 עקוב אחרי הרכב הזה'}</button>
+          >👀 עקוב אחרי הרכב הזה</button>
         )}
       </div>
     </div>
