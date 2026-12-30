@@ -563,7 +563,7 @@ async def _levi_show_plate(message, user, context: ContextTypes.DEFAULT_TYPE, pl
         result = await _levi.lookup_plate(user.id, plate)
     except _levi.LeviAuthError:
         await message.reply_text(
-            M.levi_error("פג תוקף ההתחברות ללוי יצחק, צריך להזדהות מחדש") + "\n\n" + M.levi_intro(_first_name(user)),
+            M.levi_error("ההתחברות ללוי יצחק פגה, אז צריך להזדהות מחדש — זה לוקח רגע") + "\n\n" + M.levi_intro(_first_name(user)),
             parse_mode=HTML,
             reply_markup=_levi_intro_keyboard(plate),
         )
@@ -619,7 +619,7 @@ async def cb_levi_no(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     query = update.callback_query
     await query.answer()
     try:
-        await query.message.edit_text("בסדר, לא עכשיו 👌")
+        await query.message.edit_text("אין בעיה, לא עכשיו 👌")
     except Exception:
         pass
 
@@ -643,7 +643,7 @@ async def cb_levi_calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
         owners = await _levi.owner_types(user.id)
     except _levi.LeviAuthError:
         await query.message.reply_text(
-            M.levi_error("פג תוקף ההתחברות ללוי יצחק, צריך להזדהות מחדש") + "\n\n" + M.levi_intro(_first_name(user)),
+            M.levi_error("ההתחברות ללוי יצחק פגה, אז צריך להזדהות מחדש — זה לוקח רגע") + "\n\n" + M.levi_intro(_first_name(user)),
             parse_mode=HTML, reply_markup=_levi_intro_keyboard(plate),
         )
         return ConversationHandler.END
@@ -651,7 +651,7 @@ async def cb_levi_calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> in
         await query.message.reply_text(M.levi_error(str(e)), parse_mode=HTML)
         return ConversationHandler.END
     if not params or not owners:
-        await query.message.reply_text(M.levi_error("לא ניתן לשקלל מחיר לרכב הזה (חסרים נתוני דגם מהשרת)"), parse_mode=HTML)
+        await query.message.reply_text(M.levi_error("לא הצלחתי לשקלל מחיר לרכב הזה (חסרים נתוני דגם מהשרת). נסה רכב אחר, או שוב מאוחר יותר"), parse_mode=HTML)
         return ConversationHandler.END
     context.user_data["levi_calc"] = {
         "plate": plate, "summary": res["summary"], "params": params, "owners": owners,
@@ -742,7 +742,7 @@ async def levi_calc_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     except _levi.LeviAuthError:
         context.user_data.pop("levi_calc", None)
         await query.message.reply_text(
-            M.levi_error("פג תוקף ההתחברות ללוי יצחק, צריך להזדהות מחדש") + "\n\n" + M.levi_intro(_first_name(user)),
+            M.levi_error("ההתחברות ללוי יצחק פגה, אז צריך להזדהות מחדש — זה לוקח רגע") + "\n\n" + M.levi_intro(_first_name(user)),
             parse_mode=HTML, reply_markup=_levi_intro_keyboard(calc["plate"]),
         )
         return ConversationHandler.END
@@ -773,7 +773,7 @@ async def levi_calc_owner(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def levi_calc_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.pop("levi_calc", None)
-    await update.effective_message.reply_text("בסדר, ביטלתי את שקלול המחיר 👌")
+    await update.effective_message.reply_text("אין בעיה, ביטלתי את שקלול המחיר 👌")
     return ConversationHandler.END
 
 
@@ -794,7 +794,7 @@ async def levi_receive_phone(update: Update, context: ContextTypes.DEFAULT_TYPE)
     msg = update.message
     if msg.contact:
         if msg.contact.user_id and msg.contact.user_id != user.id:
-            await msg.reply_text("אפשר להתחבר רק עם המספר שלך 🙂 שלח את המספר שלך או /cancel.")
+            await msg.reply_text("אפשר להתחבר רק עם המספר שלך 🙂 שלח אותו כאן, או /cancel לביטול.")
             return LEVI_PHONE
         raw = msg.contact.phone_number
     else:
@@ -878,7 +878,7 @@ async def cb_levi_raw(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     raw = context.user_data.get("levi_raw")
     if raw is None:
-        await query.answer("אין תשובה שמורה — בדוק רכב שוב", show_alert=True)
+        await query.answer("אין לי תשובה שמורה — בדוק את הרכב שוב", show_alert=True)
         return
     await query.answer()
     import json as _json
@@ -892,7 +892,7 @@ async def cb_levi_raw(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 async def levi_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     step = context.user_data.pop("levi_step", None)
     context.user_data.pop("levi_plate", None)
-    text = "👌 סיימנו עם מחירון לוי יצחק." if step == "plate" else M.levi_cancelled()
+    text = "👌 סיימנו עם מחירון לוי יצחק, תודה!" if step == "plate" else M.levi_cancelled()
     await update.effective_message.reply_text(text, reply_markup=ReplyKeyboardRemove())
     return ConversationHandler.END
 
@@ -1261,7 +1261,7 @@ async def handle_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if query.data.startswith("hist_plate|"):
         plate = query.data.split("|")[1]
         name = _first_name(query.from_user)
-        searching_msg = await query.message.reply_text(f"🔍 {M.esc(name)}, מחפש נתונים...")
+        searching_msg = await query.message.reply_text(f"🔍 {M.esc(name)}, רגע — מחפש לך נתונים...")
         try:
             record = await fetch_vehicle_data(plate)
         except Exception as exc:
@@ -1312,7 +1312,7 @@ async def handle_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         html = (
             f"<p>{M.history_table_intro(_first_name(query.from_user))}</p>"
             f"<table bordered striped><tr><th align='right'>חיפוש אחרון</th><th align='right'>לוחית</th></tr>{body}</table>"
-            f"<p><i>לחץ על מספר רכב כדי לצפות שוב — בלי לנכות בדיקה</i></p>"
+            f"<p><i>לחץ על מספר רכב כדי לראות אותו שוב — בלי לנכות בדיקה</i></p>"
         )
         if await send_rich_message(query.message.chat_id, html, reply_markup=InlineKeyboardMarkup(buttons)):
             try:
@@ -1360,7 +1360,7 @@ async def handle_how_it_works(update: Update, context: ContextTypes.DEFAULT_TYPE
     await query.answer()
 
     pkg_lines = [f"• {M.esc(label)} – ₪{price}" for label, _searches, price in _pkgs()]
-    pkg_text = "\n".join(pkg_lines) if pkg_lines else "אין חבילות זמינות כרגע"
+    pkg_text = "\n".join(pkg_lines) if pkg_lines else "אין חבילות זמינות כרגע — נסה שוב מאוחר יותר"
     await query.edit_message_text(
         M.how_it_works(_first_name(query.from_user), _u.WELCOME_DAYS, pkg_text),
         parse_mode=HTML,
@@ -2240,7 +2240,7 @@ async def handle_consent_callback(update: Update, context: ContextTypes.DEFAULT_
         await query.answer()
         return
     if bits != "1" * len(M.CONSENT_ITEMS):
-        await query.answer("כדי להמשיך יש לאשר את כל הסעיפים", show_alert=True)
+        await query.answer("כדי להמשיך, צריך לאשר את כל הסעיפים", show_alert=True)
         return
     from src.users import record_consent
     await record_consent(user.id)
@@ -2249,7 +2249,7 @@ async def handle_consent_callback(update: Update, context: ContextTypes.DEFAULT_
         await _log("consent", "אישר תנאי שימוש ומדיניות פרטיות", user.id, user.username or "")
     except Exception:
         pass
-    await query.answer("תודה! אפשר להתחיל 🎉")
+    await query.answer("תודה רבה! אפשר להתחיל 🎉")
     allowed, left = await is_allowed(user.id, user.username or "", user.full_name or "")
     expires = None
     if left == -1:
@@ -2257,7 +2257,7 @@ async def handle_consent_callback(update: Update, context: ContextTypes.DEFAULT_
         expires = await get_quota_expires(user.id)
     text = M.welcome(_first_name(user), M.quota_line(left, expires), is_new=True)
     try:
-        await query.edit_message_text("✅ אישרת את תנאי השימוש ומדיניות הפרטיות — תודה!")
+        await query.edit_message_text("✅ תודה! אישרת את תנאי השימוש ומדיניות הפרטיות — אפשר להתחיל.")
     except Exception:
         pass
     await context.bot.send_message(user.id, text, parse_mode=HTML, reply_markup=_welcome_keyboard(user.id == ADMIN_ID))
@@ -2283,7 +2283,7 @@ async def _consent_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     try:
         if update.callback_query:
-            await update.callback_query.answer("יש לאשר את תנאי השימוש — שלח /start", show_alert=True)
+            await update.callback_query.answer("כדי להמשיך צריך לאשר את התנאים — שלח /start", show_alert=True)
         elif state == "none":
             await update.message.reply_text(M.consent_required(_first_name(user)), parse_mode=HTML)
         else:
@@ -2436,7 +2436,7 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
     parts = query.data.split("|")
     if parts[1] == "stop":
         ok = await _rem.stop_reminder(int(parts[2]), user.id)
-        await query.answer("🔕 הופסק" if ok else "לא נמצא")
+        await query.answer("🔕 הופסק, כמו שביקשת" if ok else "לא מצאתי את זה")
         if ok:
             await query.edit_message_reply_markup(reply_markup=None)
         return
@@ -2449,7 +2449,7 @@ async def handle_reminder_callback(update: Update, context: ContextTypes.DEFAULT
         await query.answer()
         return
     if not await _rem.get_reminder(user.id, plate) and await _rem.count_for_user(user.id) >= MAX_REMINDERS_PER_USER:
-        await query.answer("הגעת למספר התזכורות המקסימלי", show_alert=True)
+        await query.answer("הגעת למקסימום התזכורות שאפשר להגדיר", show_alert=True)
         return
     record = context.user_data.get("last_record")
     if not record or str(record.get("mispar_rechev")) != plate:
@@ -2481,7 +2481,7 @@ async def handle_plate_watch_callback(update: Update, context: ContextTypes.DEFA
     name = _first_name(user)
     parts = query.data.split("|")
     if parts[1] == "cancel":
-        await query.answer("בוטל")
+        await query.answer("בוטל, אין בעיה")
         try:
             await query.message.delete()
         except Exception:
@@ -2507,7 +2507,7 @@ async def handle_plate_watch_callback(update: Update, context: ContextTypes.DEFA
         return
     if parts[1] == "stop":
         ok = await _pw.stop_watch(int(parts[2]), user.id)
-        await query.answer("🔕 הופסק" if ok else "לא נמצא")
+        await query.answer("🔕 הופסק, כמו שביקשת" if ok else "לא מצאתי את זה")
         if ok:
             await query.edit_message_reply_markup(reply_markup=None)
         return
@@ -2524,7 +2524,7 @@ async def handle_plate_watch_callback(update: Update, context: ContextTypes.DEFA
         await query.answer()
         return
     if not await _pw.get_watch(user.id, plate) and await _pw.count_active(user.id) >= _pw.MAX_PLATE_WATCHES:
-        await query.answer("הגעת למספר המעקבים המקסימלי", show_alert=True)
+        await query.answer("הגעת למקסימום המעקבים שאפשר להגדיר", show_alert=True)
         return
     record = context.user_data.get("last_record")
     if not record or str(record.get("mispar_rechev")) != plate:
