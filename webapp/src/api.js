@@ -753,6 +753,12 @@ const _marketPriceCache    = new Map() // plate -> { data, ts }
 const _marketPriceInFlight = new Map() // plate -> Promise
 const MARKET_PRICE_TTL_MS  = 5 * 60 * 1000 // 5 minutes
 
+export async function fetchSaleAd(plate) {
+  const r = await fetch(`${BASE}/api/vehicle/${plate}/sale-ad`, { headers: headers() })
+  if (!r.ok) throw new Error('Failed')
+  return r.json()
+}
+
 export async function fetchMarketPrice(plate) {
   const cached = _marketPriceCache.get(plate)
   if (cached && Date.now() - cached.ts < MARKET_PRICE_TTL_MS) return cached.data
