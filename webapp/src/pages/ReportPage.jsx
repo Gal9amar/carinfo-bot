@@ -1,5 +1,5 @@
 import { useState, useEffect, Fragment } from 'react'
-import { fetchVehicle, fetchMarketPrice, requestPdfReport, fetchNote, saveNote, createUserWatch, fetchUserWatches, checkGarage, addToGarage, fetchPlateWatches, createPlateWatch } from '../api.js'
+import { fetchVehicle, fetchMarketPrice, requestPdfReport, fetchNote, saveNote, createUserWatch, fetchUserWatches, checkGarage, addToGarage, fetchPlateWatches, createPlateWatch, fetchSaleAd } from '../api.js'
 import { MAKE_EN, MODEL_EN } from '../vehicleNames.js'
 import LicensePlate from '../components/LicensePlate.jsx'
 import BackButton from '../components/BackButton.jsx'
@@ -415,6 +415,8 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
   const [retryToken, setRetryToken] = useState(0)
   const [copied, setCopied] = useState(false)
   const [marketData, setMarketData] = useState(undefined) // undefined=loading, null=disabled/error
+  const [saleAd, setSaleAd] = useState(null)
+  const [adCopied, setAdCopied] = useState(false)
   const [pdfLoading, setPdfLoading] = useState(false)
   const [pdfSent, setPdfSent] = useState(false)
   const [note, setNote] = useState('')
@@ -654,6 +656,70 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
     return { ...base, grade: 'D', label: 'דורש בדיקה', color: '#c53030', bg: '#c5303022' }
   }
   const score = calcScore()
+
+  const costsCard = (() => {
+    const c = record._costs
+    if (!c) return null
+    const rows = []
+    if (c.licence) rows.push(['📋 אגרת רישוי שנתית', `₪${c.licence.total.toLocaleString()} (קבוצה ${c.licence.group}, כולל תוספת שידור)`])
+    if (c.test_fee) rows.push(['🔧 אגרת טסט', `~₪${c.test_fee}`])
+    if (c.energy) {
+      rows.push(['⛽ עלות נסיעה', c.energy.kind === 'kwh'
+        ? `~${c.energy.cost_per_km.toFixed(2)} ₪/ק״מ בטעינה ביתית (~${c.energy.fast_cost_per_km.toFixed(2)} ₪ בעמדה מהירה)`
+        : `~${c.energy.cost_per_km.toFixed(2)} ₪/ק״מ (${c.energy.per_100km} ליטר/100 ק״מ)`])
+      rows.push(['🛣 אנרגיה בשנה', `~₪${c.energy.annual.toLocaleString()} לפי ${c.annual_km.toLocaleString()} ק״מ`])
+    }
+    if (c.annual_total) rows.push(['🧾 סך אחזקה משוער', `~₪${c.annual_total.toLocaleString()} בשנה (~₪${c.monthly_total.toLocaleString()}/חודש)`])
+    if (!rows.length) return null
+    return (
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 10 }}>🧾 עלויות אחזקה</div>
+        {rows.map(([label, value]) => (
+          <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '6px 0', fontSize: 14 }}>
+            <span style={{ color: 'var(--hint)' }}>{label}</span>
+            <b style={{ textAlign: 'left' }}>{value}</b>
+          </div>
+        ))}
+        <div style={{ fontSize: 12, color: 'var(--hint)', marginTop: 8, lineHeight: 1.6 }}>
+          הערכה בלבד, בלי ביטוח וטיפולים. האגרה לפי הטבלה הרשמית מאפריל 2026; הסכום המדויק ברשיון הרכב.
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          style={{ marginTop: 12, width: '100%', fontSize: 14 }}
+          onClick={async () => {
+            try {
+              const res = await fetchSaleAd(plateNum)
+              setSaleAd(res.ad)
+              setAdCopied(false)
+            } catch { window.Telegram?.WebApp?.showAlert('לא הצלחתי להכין מודעה כרגע, נסה שוב') }
+          }}
+        >
+          📝 הכן לי מודעת מכירה
+        </button>
+        {saleAd && (
+          <>
+            <pre style={{
+              whiteSpace: 'pre-wrap', direction: 'rtl', textAlign: 'right', fontFamily: 'inherit',
+              fontSize: 14, lineHeight: 1.6, background: 'var(--bg)', borderRadius: 10,
+              padding: '12px', marginTop: 12,
+            }}>{saleAd}</pre>
+            <button
+              type="button"
+              className="btn"
+              style={{ marginTop: 10, width: '100%', fontSize: 14 }}
+              onClick={async () => {
+                try { await navigator.clipboard.writeText(saleAd); setAdCopied(true) }
+                catch { window.Telegram?.WebApp?.showAlert('ההעתקה לא עבדה, אפשר לסמן ולהעתיק ידנית') }
+              }}
+            >
+              {adCopied ? '✅ הועתק!' : '📋 העתק את המודעה'}
+            </button>
+          </>
+        )}
+      </div>
+    )
+  })()
 
   const marketCard = (() => {
     // Locked: server says unauthorized, or the user is not entitled (no data returned).
@@ -1060,6 +1126,7 @@ export default function ReportPage({ plate, onBack, user, onNavigate }) {
     notes: notesCard,
     garage: garageCard,
     market: marketCard,
+    costs: costsCard,
     levi: <LeviCard plate={plateNum} user={user} onNavigate={onNavigate} />,
     insurance: <InsuranceCard plate={plateNum} user={user} onNavigate={onNavigate} />,
     alerts: watchCard,
