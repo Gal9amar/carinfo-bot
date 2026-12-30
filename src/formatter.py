@@ -78,54 +78,43 @@ def _row_always(label: str, value) -> str:
 # Category builders
 # ─────────────────────────────────────────────
 
-# אגרת רישוי לפי קבוצה (1-15) וגיל רכב: 0-3 / 4-7 / 8-11 / 12+
-# אגרת רישוי 2024 — 7 קבוצות × 3 טווחי גיל
-# (עד 3 שנים, 4–10 שנים, 11+ שנים)
-# רכבי 2000 ומטה — 25% מהאגרה הרגילה
-_AGRA_TABLE = {
-    1: (1_012,   759,   506),
-    2: (1_417,  1_063,   709),
-    3: (1_822,  1_367,   911),
-    4: (2_480,  1_860,  1_240),
-    5: (3_290,  2_468,  1_645),
-    6: (4_352,  3_264,  2_176),
-    7: (5_771,  4_328,  2_886),
-}
-_AGRA_ELECTRIC = 177   # אגרה סמלית לרכב חשמלי (כל קבוצה/גיל)
-
-
+# אגרת רישוי: טבלה רשמית מאפריל 2026 ב-src/costs.py (קבוצת מחיר x מדרגת שנת דגם + 135 ש"ח שידור)
 def _agra_from_group(code, shnat_yitzur=None, sug_delek_nm=None) -> str:
     try:
-        grp = int(code)
-        row = _AGRA_TABLE.get(grp)
+        from src.costs import FEE_TABLE, BROADCAST_ADDON, _tier
+        grp = int(float(code))
+        row = FEE_TABLE.get(grp)
         if not row:
             return ""
-
-        # חשמלי — אגרה סמלית
-        fuel = (sug_delek_nm or "").strip()
-        if any(w in fuel for w in ("חשמל", "electric", "ELECTRIC", "חשמלי")):
-            return f"₪{_AGRA_ELECTRIC:,} (חשמלי — אגרה מופחתת)"
-
-        year = int(shnat_yitzur) if shnat_yitzur else date.today().year
-        age  = date.today().year - year
-
-        # רכב 2000 ומטה — 25% מהאגרה הרגילה
-        if year <= 2000:
-            amount = round(row[2] * 0.25)
-            note   = "ייצור 2000 ומטה"
-        elif age <= 3:
-            amount = row[0]
-            note   = f"גיל {age} שנים"
-        elif age <= 10:
-            amount = row[1]
-            note   = f"גיל {age} שנים"
-        else:
-            amount = row[2]
-            note   = f"גיל {age} שנים"
-
-        return f"₪{amount:,} (קבוצה {grp}, {note})"
+        year = int(float(shnat_yitzur)) if shnat_yitzur else date.today().year
+        total = row[_tier(year)] + BROADCAST_ADDON
+        return f"₪{total:,} (קבוצה {grp}, כולל תוספת שידור)"
     except Exception:
         return ""
+
+
+def _costs_texts(record: dict) -> tuple[str, str]:
+    """(energy per km, annual ownership) display strings, '' when unknown."""
+    try:
+        from src.costs import running_costs
+        c = running_costs(record)
+    except Exception:
+        return "", ""
+    if not c:
+        return "", ""
+    energy_txt = ""
+    e = c.get("energy")
+    if e:
+        if e["kind"] == "kwh":
+            energy_txt = (f"~{e['cost_per_km']:.2f} ₪/ק\"מ בטעינה ביתית "
+                          f"(~{e['fast_cost_per_km']:.2f} ₪ בעמדה מהירה)")
+        else:
+            energy_txt = f"~{e['cost_per_km']:.2f} ₪/ק\"מ ({e['per_100km']} ליטר/100 ק\"מ)"
+    annual_txt = ""
+    if c.get("annual_total"):
+        annual_txt = (f"~₪{c['annual_total']:,} בשנה (~₪{c['monthly_total']:,}/חודש) "
+                      f"לפי {c['annual_km']:,} ק\"מ: אגרה + טסט + אנרגיה")
+    return energy_txt, annual_txt
 
 
 def _inactive_label(record: dict) -> str:
@@ -586,6 +575,15 @@ def _summary_fields(record: dict) -> dict:
     shnat      = _val(record, "shnat_yitzur")
     sug_delek  = _val(record, "sug_delek_nm") or _val(w, "sug_delek_nm")
     agra_str   = _agra_from_group(agra_group, shnat, sug_delek) if agra_group else ""
+    if not agra_str:
+        try:
+            from src.costs import licence_fee
+            _fee = licence_fee(record)
+            if _fee:
+                agra_str = f"₪{_fee['total']:,} (קבוצה {_fee['group']}, כולל תוספת שידור)"
+        except Exception:
+            pass
+    energy_txt, annual_txt = _costs_texts(record)
 
     return {
         "title": f"{manufacturer} {model} {year}" + (f" · {color}" if color else ""),
@@ -598,6 +596,8 @@ def _summary_fields(record: dict) -> dict:
         "km": km_str or "—",
         "test": test_str,
         "agra": agra_str,
+        "energy_km": energy_txt,
+        "annual_cost": annual_txt,
         "tag_nache": bool(tag_nache),
         "personal_import": personal_imp,
         "flags": [flag.lstrip("⚠️🚨📦 ") for flag in flags_plain],
@@ -628,7 +628,11 @@ def quick_summary(record: dict, extra_rows: list | None = None) -> str:
         lines.append(f"<b>{_escape(label)}:</b> {_escape(value)}\n")
     if f["agra"]:
         lines.append(f"📋 <b>{_escape('אגרת רישוי')}:</b> {_escape(f['agra'])}\n")
-        lines.append(f"<i>{_escape('הסכום המדויק מופיע ברשיון הרכב')}</i>\n")
+    if f.get("energy_km"):
+        lines.append(f"⛽ <b>{_escape('עלות נסיעה')}:</b> {_escape(f['energy_km'])}\n")
+    if f.get("annual_cost"):
+        lines.append(f"🧾 <b>{_escape('עלות אחזקה משוערת')}:</b> {_escape(f['annual_cost'])}\n")
+        lines.append(f"<i>{_escape('הערכה בלבד, בלי ביטוח וטיפולים. הסכום המדויק של האגרה מופיע ברשיון הרכב')}</i>\n")
     if f["tag_nache"]:
         lines.append(f"♿ <b>{_escape('תו נכה')}:</b> ✅\n")
     if f["personal_import"]:
@@ -654,7 +658,11 @@ def quick_summary_rich(record: dict, extra_rows: list | None = None) -> str:
     ]
     rows.extend(extra_rows or [])
     if f["agra"]:
-        rows.append(("📋 אגרת רישוי (משוער)", f["agra"]))
+        rows.append(("📋 אגרת רישוי", f["agra"]))
+    if f.get("energy_km"):
+        rows.append(("⛽ עלות נסיעה", f["energy_km"]))
+    if f.get("annual_cost"):
+        rows.append(("🧾 עלות אחזקה משוערת", f["annual_cost"]))
     if f["tag_nache"]:
         rows.append(("♿ תו נכה", "✅ כן"))
     if f["personal_import"]:
