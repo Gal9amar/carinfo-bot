@@ -57,6 +57,7 @@ carinfo-bot/
 │   ├── pdf_report.py       # PDF report (reportlab + python-bidi)
 │   ├── plate_watch.py        # follow one vehicle: snapshot diff + daily change alerts
 │   ├── price_history.py      # Yad2 median snapshots per make/model/year + trend
+│   ├── costs.py              # licence fee (official Apr-2026 table), cost/km, annual cost, sale ad
 │   ├── error_alerts.py       # throttled, secret-safe admin DMs for unhandled errors
 │   ├── tickets.py  activity.py  cache.py(1h TTL)  
 │   ├── notifier.py         # callback registry: api.py ↔ bot.py decoupling
@@ -211,6 +212,7 @@ Link `https://t.me/{BOT_USERNAME}?start=ref_{referrer_id}` → `/start ref_X` �
 ### Plate watch + price trend + VIN (added 2026-12-28)
 - **VIN lookup**: a 17-char chassis number is accepted everywhere a plate is (bot text, `/compare`, Mini App search, `/api/vehicle/{vin}` and sub-endpoints via `api._resolve_plate`). `gov_api.fetch_plate_by_vin` searches `misgeret` (main/inactive/motorcycle) and `mispar_shilda` (heavy) in parallel, uppercase only, and verifies the returned chassis matches.
 - **Plate watch** (`src/plate_watch.py`): result-card button `pwatch|info|PLATE` (explanation + confirm/cancel, then `pwatch|add|PLATE`) (bot + Mini App alerts card + Watches page list), Premium via the `yad2_watch` gate, max 10. Daily 10:30 IL job fetches each watched plate once (shared across watchers), diffs `snapshot_of(record)`; unknown→known is not a change. Baseline is claimed before sending and restored on temporary send failure; blocked users are deactivated. Deleted with the account (`delete_user_data`).
+- **Costs + sale ad** (`src/costs.py`): licence fee from the official Apr-2026 table (group from WLTP `kvuzat_agra_cd`, else importer price vs first-registration-year caps) + 135 ILS broadcast; energy cost/km from WLTP CO2 (petrol 23.2, diesel 26.5 g/km per L/100km), EV labelled estimate; dated fuel/electricity constants — update monthly. Shown on bot card + Mini App `costs` report component (`record._costs`); sale ad (`salead|PLATE` bot button, `GET /api/vehicle/{plate}/sale-ad`, Mini App copy button) is registry facts only, recommended price only for market-visible users.
 - **Price trend** (`src/price_history.py`): `get_market_price_cached` records today's median on a fresh fetch (≥3 listings only). `/market-price` returns `trend` **only when authorized** (derived from market numbers — same leak rule); Mini App draws a sparkline + % vs ~30/90 days; bot card shows a trend line when the market was fetched. History starts empty — no backfill, trend appears after ~a week of lookups per model.
 - **Error alerts** (`src/error_alerts.py`): bot `add_error_handler` + FastAPI exception handler DM the admin, throttled to 1/hour per signature, sanitised (no tracebacks/tokens).
 

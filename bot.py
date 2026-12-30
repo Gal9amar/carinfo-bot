@@ -198,6 +198,7 @@ def build_result_keyboard(
         row2.append(InlineKeyboardButton("⚖️ השוואה", callback_data=f"cmp|start|{plate}"))   # open to everyone
         rows.append(row2)
         rows.append([InlineKeyboardButton("👀 עקוב אחרי הרכב הזה", callback_data=f"pwatch|info|{plate}")])
+        rows.append([InlineKeyboardButton("📝 מודעת מכירה מוכנה", callback_data=f"salead|{plate}")])
         row3 = []
         if "yad2_watch" in features:
             row3.append(InlineKeyboardButton("👀 מעקב מודעות", web_app=WebAppInfo(url=f"{webapp_url}/?page=watches")))
@@ -2790,6 +2791,43 @@ async def _lookup_flow(message, tg_user, chat_id: int, context: ContextTypes.DEF
             logger.error("plain fallback also failed for plate %s: %s", plate, exc2)
 
 
+async def handle_sale_ad_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """salead|PLATE -> ready-to-paste sale ad built from registry facts.
+    Recommended price only when the user may see market prices."""
+    query = update.callback_query
+    await query.answer()
+    plate = query.data.split("|", 1)[1] if "|" in query.data else ""
+    record = context.user_data.get("last_record")
+    if not record or str(record.get("mispar_rechev")) != plate:
+        from src.api.gov_api import fetch_vehicle_data
+        try:
+            record = await fetch_vehicle_data(plate)
+        except Exception:
+            record = None
+    if not record:
+        await query.message.reply_text(
+            M.lookup_error(_first_name(query.from_user)), parse_mode=HTML)
+        return
+    price = None
+    try:
+        from src.features import market_visible
+        if await market_visible(query.from_user.id):
+            from src.pricing import market_for_record
+            market = await market_for_record(record)
+            if market and market.get("median"):
+                price = int(market["median"])
+    except Exception:
+        price = None
+    from src.costs import sale_ad
+    ad = sale_ad(record, price)
+    await query.message.reply_text(
+        "הנה מודעה מוכנה להעתקה ליד2 או לפייסבוק 👇\n"
+        "רק תמלא מחיר וטלפון אם חסר, ותוסיף תמונות טובות.\n\n"
+        f"<pre>{M.esc(ad)}</pre>",
+        parse_mode=HTML,
+    )
+
+
 async def handle_share_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
@@ -3421,6 +3459,7 @@ def main() -> None:
     app.add_handler(CallbackQueryHandler(handle_history,         pattern=r"^(history|hist_plate\|.*)$"))
     app.add_handler(CallbackQueryHandler(handle_pdf_callback,      pattern=r"^pdf_report$"))
     app.add_handler(CallbackQueryHandler(handle_share_callback,   pattern=r"^share_report$"))
+    app.add_handler(CallbackQueryHandler(handle_sale_ad_callback, pattern=r"^salead\|"))
     app.add_handler(CallbackQueryHandler(handle_result_callback,  pattern=r"^(new_search|chat_admin|admin_panel)$"))
 
     app.add_handler(ConversationHandler(

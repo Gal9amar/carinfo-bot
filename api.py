@@ -30,7 +30,7 @@ WEBAPP_URL   = os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_U
 # Changes every deploy (Render sets RENDER_GIT_COMMIT automatically) so the
 # webapp can detect a new release and force-reload instead of running stale
 # cached JS. Falls back to process start time for non-Render environments.
-APP_VERSION = "1794000015"
+APP_VERSION = "1794000016"
 
 api = FastAPI()
 
@@ -1039,7 +1039,42 @@ async def get_vehicle(plate: str, user: dict = Depends(_get_user)):
         "vehicle lookup %s: user/quota=%.1fs registry=%.1fs db-writes=%.1fs total=%.1fs",
         plate, t_user, t_gov, time.monotonic() - t2, time.monotonic() - t0,
     )
+    try:
+        from src.costs import running_costs
+        record = {**record, "_costs": running_costs(record)}
+    except Exception:
+        pass
     return JSONResponse(content=record, headers={"Cache-Control": "no-store"})
+
+
+@api.get("/api/vehicle/{plate}/sale-ad")
+async def vehicle_sale_ad(plate: str, user: dict = Depends(_get_user)):
+    """Ready-to-paste sale ad. Recommended price only for market-visible users."""
+    from src.api.gov_api import fetch_vehicle_data, GovUnavailable
+    from src.cache import cache
+    plate = await _resolve_plate(plate)
+    record = cache.get(plate)
+    if record is None:
+        try:
+            record = await fetch_vehicle_data(plate)
+        except GovUnavailable:
+            raise HTTPException(status_code=502, detail="registry_unavailable")
+        if record:
+            cache.set(plate, record)
+    if not record:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    price = None
+    try:
+        from src.features import market_visible
+        if await market_visible(int(user["id"])):
+            from src.pricing import market_for_record
+            market = await market_for_record(record)
+            if market and market.get("median"):
+                price = int(market["median"])
+    except Exception:
+        price = None
+    from src.costs import sale_ad
+    return {"ad": sale_ad(record, price), "recommended_price": price}
 
 
 @api.get("/api/vehicle/{plate}/compare/{other}")
