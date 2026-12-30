@@ -267,3 +267,42 @@ class UnreachableClassifyTests(unittest.TestCase):
         from src.unreachable import classify_error
         self.assertIsNone(classify_error(Exception("Flood control exceeded. Retry in 12 seconds")))
         self.assertIsNone(classify_error(Exception("Timed out")))
+
+
+class CostsTests(unittest.TestCase):
+    REC = {"shnat_yitzur": 2022, "sug_delek_nm": "בנזין",
+           "_wltp": {"kvuzat_agra_cd": 3, "CO2_WLTP": 140, "automatic_ind": "1", "koah_sus": 150},
+           "tozeret_nm": "טויוטה", "kinuy_mishari": "קורולה",
+           "kilometer_test_aharon": 85000, "tokef_dt": "2027-05-01",
+           "tzeva_rechev": "לבן", "_ownership": [{"baalut": "פרטי"}],
+           "_recalls": [], "_recalls_by_plate": True}
+
+    def test_licence_fee_official_table(self):
+        from src.costs import licence_fee
+        fee = licence_fee(self.REC)   # group 3, 2021-2023 tier: 1698 + 135
+        self.assertEqual(fee["total"], 1833)
+        self.assertEqual(fee["next_tier_fee"], 1487 + 135)
+
+    def test_group_from_importer_price(self):
+        from src.costs import licence_group
+        rec = {"shnat_yitzur": 2026, "_importer_price": 150000}
+        self.assertEqual(licence_group(rec), 3)   # 141k-167k in 2026
+
+    def test_running_costs_petrol_and_ev(self):
+        from src.costs import running_costs
+        c = running_costs(self.REC)
+        self.assertEqual(c["energy"]["per_100km"], 6.0)        # 140/23.2
+        self.assertEqual(c["annual_total"],
+                         c["licence"]["total"] + c["test_fee"] + c["energy"]["annual"])
+        ev = running_costs({"shnat_yitzur": 2025, "sug_delek_nm": "חשמל",
+                            "_wltp": {"kvuzat_agra_cd": 5}})
+        self.assertEqual(ev["energy"]["kind"], "kwh")
+        self.assertLess(ev["energy"]["cost_per_km"], 0.2)
+
+    def test_sale_ad_facts_only(self):
+        from src.costs import sale_ad
+        ad = sale_ad(self.REC, 95000)
+        self.assertIn("טויוטה קורולה 2022", ad)
+        self.assertIn("₪95,000", ad)
+        self.assertIn("אין ריקולים פתוחים", ad)
+        self.assertNotIn("מטופל", ad)   # nothing invented
