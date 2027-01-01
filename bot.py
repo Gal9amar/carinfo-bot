@@ -2967,15 +2967,6 @@ async def cmd_optin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(M.optin(_first_name(user)), parse_mode=HTML)
 
 
-async def _jobs_paused() -> bool:
-    """Bot closed (maintenance on): automated jobs must not message users."""
-    from src.db import get_bot_setting
-    paused = (await get_bot_setting("maintenance")) == "1"
-    if paused:
-        logger.info("maintenance on: automated job skipped")
-    return paused
-
-
 async def _cache_cleanup_job():
     """Clear expired cache entries every 10 minutes."""
     while True:
@@ -2991,8 +2982,6 @@ async def _yad2_watch_job(context) -> None:
 
     from src.features import feature_open
 
-    if await _jobs_paused():
-        return
     _alerts_sent = 0
     _entitled: dict[int, bool] = {}   # same access rule as the Mini App (src.features)
     try:
@@ -3548,8 +3537,6 @@ def main() -> None:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_plate))
 
     async def _send_expiry_reminders(context, days: int):
-        if await _jobs_paused():
-            return
         try:
             user_ids = await get_users_expiring_in_days(days)
             delivered = 0
@@ -3589,8 +3576,6 @@ def main() -> None:
         return (record or {}).get("tokef_dt")
 
     async def _test_reminders_job(context):
-        if await _jobs_paused():
-            return
         if (await get_bot_setting("test_reminders_enabled")) != "1":
             return
         try:
@@ -3625,8 +3610,6 @@ def main() -> None:
         return True
 
     async def _plate_watch_job(context):
-        if await _jobs_paused():
-            return
         try:
             with mirror.quiet():
                 sent = await _pw.run_checks(_send_plate_watch_change, fetch_vehicle_data)
@@ -3639,8 +3622,6 @@ def main() -> None:
     async def _scheduled_broadcast_job(context):
         """Send broadcasts whose scheduled time has come; tell the admin how they went."""
         from src import scheduled_broadcast as sb
-        if await _jobs_paused():
-            return
         try:
             for row in await sb.sweep():
                 why = "עבר יותר מדי זמן מהמועד (הבוט היה כבוי) ולכן לא נשלח" if row["status"] == "missed" else "הבוט נעצר באמצע השליחה ולכן לא נשלח שוב אוטומטית"
